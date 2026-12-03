@@ -55,7 +55,17 @@
           CC = "/usr/bin/cc";
           SHELL = lib.getExe pkgs.zsh;
         };
+        # One build-dir for every checkout and worktree, so a new worktree reuses the
+        # compiled dependencies instead of building them all again. Each worktree's
+        # own crates get their own hashes there, and the final binaries still land in
+        # that worktree's target/. sccache can't do this: its cache key includes the
+        # absolute target/ path, which is different in every worktree.
+        # Builds running at the same time wait on the build-dir lock, and `cargo
+        # clean` in any checkout empties the build-dir for all of them.
         file.".cargo/config.toml".text = ''
+          [build]
+          build-dir = "${config.home.homeDirectory}/.cache/cargo-build"
+
           [target.aarch64-apple-darwin]
           linker = "/usr/bin/cc"
         '';

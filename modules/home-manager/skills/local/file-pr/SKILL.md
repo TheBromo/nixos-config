@@ -35,6 +35,58 @@ GOOD
 
 > ✅ My "new worktree" default was ignored when starting new threads on existing worktrees. Super unintuitive. Now your preferences always apply.
 
+## Changes for humans and agents
+
+Inspect the complete diff against the intended base, including every commit in
+the PR. Keep the opening overview to one short paragraph explaining the problem,
+resulting behaviour, and why it matters. Follow it with a visible `## Changes`
+summary, then a collapsed file-by-file reference for other agents.
+
+Write the visible summary around related behaviour or areas of the codebase.
+Explain what changed and its effect in plain language. For a small PR, naming a
+few files can be clearest. For a large PR, summarize by feature, module, or
+folder; group related tests, fixtures, generated outputs, and documentation.
+For example, describe a test folder as covering legacy document compatibility
+and selection behaviour instead of listing each test file. Mention individual
+files or symbols only when they help a human understand the change. Keep
+material behaviour changes and limitations visible rather than burying them in
+the reference. The summary must stand on its own without expanding the details.
+
+Use this structure, adapting the summary to the size of the change:
+
+```markdown
+## Overview
+
+Opening saved diagrams now uses the new renderer while preserving annotations
+from older documents.
+
+## Changes
+
+- The renderer handles diagram layout and drawing in a cancellable worker.
+- Tests in `tests/diagrams/` cover legacy document compatibility and selection.
+- Diagram documentation explains the renderer and saved-document behaviour.
+
+<details>
+<summary>File-by-file changes (for agents)</summary>
+
+- `src/diagrams/render.ts`: Runs layout and drawing in a cancellable worker.
+- `tests/diagrams/legacy.test.ts`: Checks older documents retain annotations.
+- `tests/diagrams/selection.test.ts`: Checks selection highlighting.
+- `docs/diagrams.md`: Documents rendering and saved-document compatibility.
+
+</details>
+```
+
+Inside the `<details>` block, include one bullet for every changed file,
+including additions, deletions, generated files, and lockfiles. Describe a
+rename in one bullet with both paths. Use full repository-relative paths and
+explain the substantive change in each file; do not replace individual entries
+with folders or globs here. Leave the block collapsed by omitting the `open`
+attribute, and keep blank lines around its Markdown content so GitHub renders
+the bullets. Base both descriptions on the final diff. Before submission,
+verify that the visible summary explains the overall change and the collapsed
+reference accounts for every changed file.
+
 End the description with the public model name and harness that made the
 changes, for example `Created with <model> in <harness>.` Include subagent
 models that wrote part of the change. Use the model name the harness reports.

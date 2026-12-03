@@ -135,6 +135,19 @@ let
       };
     };
 
+    # https://ui.shadcn.com/docs/skills
+    shadcn = {
+      src = pkgs.fetchFromGitHub {
+        owner = "shadcn-ui";
+        repo = "ui";
+        rev = "0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4";
+        hash = "sha256-AHlwlHzG5w7xq9263ZNwf60XP7BT42gGh0wX0SxlOTA=";
+      };
+      skills.shadcn = "skills/shadcn";
+      # The skill dir has no license of its own; ship the repo's with it.
+      license = "LICENSE.md";
+    };
+
     modern-web-guidance = {
       src = pkgs.fetchFromGitHub {
         owner = "GoogleChrome";
