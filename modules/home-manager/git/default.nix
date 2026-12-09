@@ -102,6 +102,16 @@
         };
       };
 
+      # chipmind moves its nightly tags every night. fetch.pruneTags fetches tags
+      # through a non-forced refspec, which rejects moved tags ("would clobber
+      # existing tag"); force tag updates for chipmind repos only.
+      programs.git.includes = [
+        {
+          condition = "hasconfig:remote.*.url:git@github.com:chipmind/**";
+          contents.remote.origin.fetch = "+refs/tags/*:refs/tags/*";
+        }
+      ];
+
       programs.delta = {
         enable = true;
         enableGitIntegration = true;

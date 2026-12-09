@@ -1,6 +1,6 @@
 SHELL := /bin/bash
 .SHELLFLAGS := -eu -o pipefail -c
-.PHONY: up up-agents home zhaw hexagon darwin nix-conf
+.PHONY: up up-agents home darwin nix-conf
 
 # Update flake
 up:
@@ -10,10 +10,6 @@ up-agents:
 	nix flake update llm-agents 2>&1 | nom
 home:
 	nix run nixpkgs#home-manager -- switch --flake .#manuel 2>&1 | nom
-zhaw:
-	nix run nixpkgs#home-manager -- switch --flake .#zhaw 2>&1 | nom
-hexagon:
-	nix run nixpkgs#home-manager -- switch --impure --flake .#hexagon 2>&1 | nom
 darwin:
 	config=manuel-darwin; \
 	if [ "$$(scutil --get LocalHostName)" = Manuels-MacBook-Pro ]; then \

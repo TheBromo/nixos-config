@@ -7,9 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ```bash
 make up          # Update flake inputs (uses nom)
 make home        # Switch home-manager for "manuel" (Linux)
-make zhaw        # Switch home-manager for "zhaw" (Linux)
-make hexagon     # Switch home-manager for "hexagon" (Linux, --impure)
-make darwin      # Switch home-manager for "manuel-darwin" (macOS)
+make darwin      # Switch home-manager for "manuel-darwin" (macOS; "manuel-darwin-macbook-pro" on the MacBook Pro)
 make nix-conf    # Install the binary caches into /etc/nix/nix.custom.conf (sudo)
 ```
 
@@ -35,8 +33,6 @@ default.
 Build a full home configuration (produces the activation package):
 ```bash
 nix build .#homeConfigurations.manuel.activationPackage
-nix build .#homeConfigurations.zhaw.activationPackage
-nix build .#homeConfigurations.hexagon.activationPackage --impure
 nix build .#homeConfigurations.manuel-darwin.activationPackage
 ```
 
@@ -74,13 +70,13 @@ nix build .#packages.x86_64-linux.tree-sitter-cli
 
 **Host configurations** in `modules/hosts/<name>/configuration.nix` compose modules and define per-host settings (username, home path, state version, which modules to include).
 
-**Four hosts**: `manuel` (personal Linux), `zhaw` (university Linux), `hexagon` (work Linux, containerized with nixGL), `manuel-darwin` (personal macOS).
+**Hosts**: `manuel` (personal Linux) and `manuel-darwin` (personal macOS). `manuel-darwin` has a `manuel-darwin-macbook-pro` variant with a different worktree directory.
 
 **Custom library**: `self.lib.gitModule` is a parameterized factory for git configuration supporting multiple identities.
 
 ## Key Integration Points
 
-- **nixGL**: Wraps GUI applications on the hexagon host (non-NixOS container environment)
+- **nixGL**: GUI modules wrap their apps with `config.lib.nixGL.wrap`, which does nothing unless a host configures nixGL (none currently does)
 - **Git crypt**: Protects encrypted files in the repo
 - **Neovim config**: Cloned via home activation hook from a separate repo, not managed inline
 - **MCP servers**: Terraform and Atlassian servers configured in the claude module

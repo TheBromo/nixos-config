@@ -10,8 +10,8 @@ let
       src = pkgs.fetchFromGitHub {
         owner = "dmtrKovalenko";
         repo = "fframes";
-        rev = "e8f01b97f61eee3a06c144445682f506f1530ca1";
-        hash = "sha256-dWBrCmUd5ZvUn0GSLLRzJI9AWziOxnM5V7+NR6KQXtg=";
+        rev = "7be934292534c0e4c0e9deb44a2467dc935643d2";
+        hash = "sha256-KsIB9skb54N3U9BrV26U9oW8zEA0Pi4jCZfbWRKFztg=";
       };
       skills.fframes-video = "skills/fframes-video";
       license = "LICENSE.txt";
@@ -21,8 +21,8 @@ let
       src = pkgs.fetchFromGitHub {
         owner = "mattpocock";
         repo = "skills";
-        rev = "b0618bc436ad893b3c5e84e55fba86586d34a404";
-        hash = "sha256-1QwFBwG+gORvDvW4HM0LrZlHZKmKtWr7pUHU0MAXF2Y=";
+        rev = "1fffdf0c54d934d4cde43044cdf7477ec5284dfd";
+        hash = "sha256-vgoOSkP9+dSqy/O9tmJw2JdtFRptEvM0/tXEK9A6J68=";
       };
       skills = {
         ask-matt = "skills/engineering/ask-matt";
@@ -59,8 +59,11 @@ let
     dotagents = {
       src = pkgs.fetchgit {
         url = "https://forgejo.www.stefanjunker.de/steveej/dotagents.git";
-        rev = "04bc35f77bb8f1e473f98af1b50ac608d3660632";
-        hash = "sha256-arhsmVWMRs42RpJ2nVccQTi6TbZjiRg/Kyl9s2K/C+Q=";
+        rev = "f423e8c133dcfb225786e47d379b1727333f4387";
+        # The rest of the repo quotes /nix/store paths, which a fixed-output
+        # fetch must not contain.
+        sparseCheckout = [ "skills" ];
+        hash = "sha256-ekRAFjoAEpUSmGs3N+xzd1sqkAhIjmgRVFcU0puroHU=";
       };
       skills = {
         go = "skills/go";
@@ -73,8 +76,8 @@ let
       src = pkgs.fetchFromGitHub {
         owner = "github";
         repo = "gh-stack";
-        rev = "fc2b03d34528917574b41d4d749a477263a6afc5";
-        hash = "sha256-/TpZwsIvLczKzqCU+Ez/TGeGsXegUHSoQdXo/nLhC/o=";
+        rev = "80b6d6e910cc1b7eaa26b961d7721ade21084fed";
+        hash = "sha256-bctwLafwZ2MhfyfmriEZhcfO9VkMuDDH/dK7yx5GFGY=";
       };
       skills.gh-stack = "skills/gh-stack";
     };
@@ -83,18 +86,18 @@ let
       src = pkgs.fetchFromGitHub {
         owner = "dgalarza";
         repo = "claude-code-workflows";
-        rev = "464c7171f1a67aebf1527ae0f150829b66d8f784";
-        hash = "sha256-titaxsGJ/qdzM+wF4YNus7tcCiOYCX7yVljA0MWxsJA=";
+        rev = "ce0799437dd0450c27a121df36708a930d878815";
+        hash = "sha256-mGm+xNbQCXQZxURZ6BU90gvtGkDv0yV0pBFeFJbDvXw=";
       };
-      skills.conventional-commits = "plugins/conventional-commits/skills/conventional-commits";
+      skills.conventional-commits = "skills/conventional-commits";
     };
 
     awesome-copilot = {
       src = pkgs.fetchFromGitHub {
         owner = "github";
         repo = "awesome-copilot";
-        rev = "82701c24b99488536ca399ff4789a458b7a05db7";
-        hash = "sha256-JTjeYPsfQ+ICTSpok/1RjdNyy7D+D7IRUKd8HPmPJBw=";
+        rev = "a79765242d31b158ce279f11a88f7eb155a52aea";
+        hash = "sha256-U9oc7vDMKP4cO6nZt00BMf9SUVKkt2vFLEI4sPTWia4=";
       };
       skills.conventional-branch = "skills/conventional-branch";
     };
@@ -103,18 +106,19 @@ let
       src = pkgs.fetchFromGitHub {
         owner = "millionco";
         repo = "react-doctor";
-        rev = "281fdc965635f0c7e3ad7d80d2c98bdf3d92ae52";
-        hash = "sha256-jthOfSx4v3JXIpjrjfYx1FnNNa0sC7h4BU+VyE4xkgA=";
+        rev = "04648c5fbb38e45c3b8f252374ecaae65c241dac";
+        hash = "sha256-xNVuUj62Fr/VH0Gd6IBfucSTbzU+LXHXz2sjGYZPOPs=";
       };
       skills.react-doctor = "skills/react-doctor";
     };
 
-    claude-code = {
+    # Moved out of anthropics/claude-code in Oct 2026.
+    claude-plugins-official = {
       src = pkgs.fetchFromGitHub {
         owner = "anthropics";
-        repo = "claude-code";
-        rev = "e47cc82bdbd27b5f799acd5b05fd0c29d33bb48c";
-        hash = "sha256-sjF2i7gu2cDCz1jCLpvQeoV2VCNqpkKETZutQeW1DPo=";
+        repo = "claude-plugins-official";
+        rev = "97d48671a0c2549d39b604f82d76fbd4e73e9d6a";
+        hash = "sha256-0mSq7Z0Dcr5/2G3mU1FoNLTB4Tx3tu8WWnNF4xvvS0E=";
       };
       skills.frontend-design = "plugins/frontend-design/skills/frontend-design";
     };
@@ -123,8 +127,8 @@ let
       src = pkgs.fetchFromGitHub {
         owner = "vercel-labs";
         repo = "agent-skills";
-        rev = "063bee94c3f4df8453406c830b0a7df0f2860278";
-        hash = "sha256-tTSJf53OQltUfxTH4hdqcnw5ywCjCZP8/JqQ593cyB8=";
+        rev = "5a37a6329fbad3666c3207392a6a7c0110e92efb";
+        hash = "sha256-gGacyJJnu1wf2y1CKGVjIyVbTOBnkly2ouYQSbgPb0E=";
       };
       skills = {
         composition-patterns = "skills/composition-patterns";
@@ -140,8 +144,8 @@ let
       src = pkgs.fetchFromGitHub {
         owner = "shadcn-ui";
         repo = "ui";
-        rev = "0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4";
-        hash = "sha256-AHlwlHzG5w7xq9263ZNwf60XP7BT42gGh0wX0SxlOTA=";
+        rev = "c666d3cf934de461faf5ebfb24717cf06ab3bbd5";
+        hash = "sha256-IdL5yFhK+9tZpRX8Z7bxokyRHI0TH5ASyh12dhSoMdo=";
       };
       skills.shadcn = "skills/shadcn";
       # The skill dir has no license of its own; ship the repo's with it.
@@ -152,8 +156,8 @@ let
       src = pkgs.fetchFromGitHub {
         owner = "GoogleChrome";
         repo = "modern-web-guidance";
-        rev = "4dd968349e54ca45a05dd5c818fb035c9054b022";
-        hash = "sha256-bqsUEI1yaGy1sd8DBJzG5cOv4Yv0RSYac6e9egqYFJU=";
+        rev = "583b65a74d801452949eee62242c1e432b804b1e";
+        hash = "sha256-CtrjFxqTNEYAeRV6H5crXE5QHb8bW0hM/hfuOIvH/DE=";
       };
       skills.modern-web-guidance = "skills/modern-web-guidance";
       # The skill dir has no license of its own; ship the repo's with it.
@@ -180,8 +184,8 @@ let
       src = pkgs.fetchFromGitHub {
         owner = "JuliusBrussee";
         repo = "caveman";
-        rev = "2e08b9177c07bb7249a8a2d1a6758e5db281d002";
-        hash = "sha256-przOot/S0VLw2aP3tOdxF27mZHMp0NQhyTls0eDAjjs=";
+        rev = "c5fea1e0b4f1a619f1c92f0ca5faa78d746bff97";
+        hash = "sha256-Hra/NLY0SHebQ/UtflCmbmQ2+jGlYnNFcRpi0lqNTpE=";
       };
       skills = pkgs.lib.genAttrs [
         "caveman"
