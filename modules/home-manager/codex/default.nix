@@ -181,6 +181,30 @@
           ${lib.getExe' pkgs.coreutils "install"} -m 600 ${lib.escapeShellArg apiProfileFile} "$config_dir/api.config.toml"
         '';
       };
+      # The TUI attaches to a shared `app-server --managed-daemon` that
+      # outlives upgrades. An old one keeps serving its own version's model
+      # list (newer models are offered by client version), so stop any daemon
+      # not started from the current codex; the next codex starts a new one.
+      stopStaleCodexDaemon = pkgs.writeShellApplication {
+        name = "stop-stale-codex-daemon";
+        # Activation's PATH has no system ps. pkgs.ps is the platform's ps
+        # (BSD on darwin, procps on Linux); both take -A -o.
+        runtimeInputs = [ pkgs.ps ];
+        text = ''
+          current=${lib.escapeShellArg "${llmAgents.codex}/"}
+          ps -A -o pid= -o args= | while read -r pid args; do
+            case "$args" in
+              /nix/store/*-codex-*" app-server "*--managed-daemon*) ;;
+              *) continue ;;
+            esac
+            case "$args" in
+              "$current"*) continue ;;
+            esac
+            echo "Stopping outdated codex app-server daemon (pid $pid): ''${args%% *}"
+            kill "$pid" || true
+          done
+        '';
+      };
     in
     {
       home = {
@@ -193,6 +217,9 @@
         activation = {
           installCodexConfig = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
             ${lib.getExe installCodexConfig}
+          '';
+          stopStaleCodexDaemon = lib.hm.dag.entryAfter [ "installPackages" ] ''
+            run ${lib.getExe stopStaleCodexDaemon}
           '';
           installCodexSkills = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
             mkdir -p "$HOME/.codex/skills"
