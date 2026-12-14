@@ -43,6 +43,8 @@
         };
 
         model = "opus[1m]";
+        # Compact at 400k tokens instead of near the 1M window.
+        autoCompactWindow = 400000;
 
         hooks.WorktreeCreate = [
           {

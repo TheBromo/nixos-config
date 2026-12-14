@@ -53,7 +53,6 @@
         pkgs.llvmPackages_21.clang-tools
 
         # system verilog
-        pkgs.verible
         pkgs.svls
 
         pkgs.gopls

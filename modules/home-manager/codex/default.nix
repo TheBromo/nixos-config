@@ -162,10 +162,12 @@
           trap 'rm -f -- "$temporary_file"' EXIT
 
           if [[ -e "$config_path" ]]; then
+            # A top-level model_provider left over in the live config would
+            # send plain codex to Azure too; only the api profile sets it.
             # The dollar-prefixed names below belong to yq, not the shell.
             # shellcheck disable=SC2016
             ${lib.getExe pkgs.yq-go} eval-all --input-format toml --output-format toml \
-              'select(fileIndex == 0) as $existing | select(fileIndex == 1) as $desired | ($existing * $desired) | .mcp_servers = $desired.mcp_servers | del(.marketplaces."caveman-repo") | del(.plugins."caveman@caveman-repo")' \
+              '(select(fileIndex == 0) | del(.model_provider)) as $existing | select(fileIndex == 1) as $desired | ($existing * $desired) | .mcp_servers = $desired.mcp_servers | del(.marketplaces."caveman-repo") | del(.plugins."caveman@caveman-repo")' \
               "$config_path" ${lib.escapeShellArg configFile} > "$temporary_file"
           else
             ${lib.getExe' pkgs.coreutils "cp"} ${lib.escapeShellArg configFile} "$temporary_file"
