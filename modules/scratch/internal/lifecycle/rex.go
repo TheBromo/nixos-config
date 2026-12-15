@@ -106,7 +106,7 @@ func (s *Service) probeRex(ctx context.Context, inst *state.Instance) error {
 	var lastErr error
 	err := s.poll(ctx, s.SSHTimeout, func() (bool, error) {
 		if lastErr = s.Rex.Run(ctx, inst.SSHAlias, command); lastErr != nil {
-			return false, nil
+			return false, nil //nolint:nilerr // retried until the timeout, then reported
 		}
 		got, err := s.Probe.ReadProbe(ctx, *inst)
 		s.Rex.EndRun(ctx, inst.SSHAlias)

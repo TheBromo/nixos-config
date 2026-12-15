@@ -1,6 +1,7 @@
 package state
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -70,4 +71,41 @@ func TestLockIsExclusive(t *testing.T) {
 		t.Fatal(err)
 	}
 	again()
+}
+
+func TestLockWaitWaitsForTheHolder(t *testing.T) {
+	t.Parallel()
+	s := Store{Root: t.TempDir()}
+	unlock, err := s.Lock("f")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make(chan error, 1)
+	go func() {
+		u, err := s.LockWait(context.Background(), "f", time.Millisecond)
+		if err == nil {
+			u()
+		}
+		got <- err
+	}()
+	select {
+	case err := <-got:
+		t.Fatalf("LockWait returned while the lock was held: %v", err)
+	case <-time.After(20 * time.Millisecond):
+	}
+	unlock()
+	if err := <-got; err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	held, err := s.Lock("f")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held()
+	cancel()
+	if _, err := s.LockWait(ctx, "f", time.Millisecond); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled LockWait: %v", err)
+	}
 }

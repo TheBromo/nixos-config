@@ -35,33 +35,10 @@ func (s *Service) Up(ctx context.Context, name string, opts UpOptions) (state.In
 	}
 	defer unlock()
 
-	inst, exists, err := s.Store.Load(name)
-	if err != nil {
-		return state.Instance{}, err
-	}
-	if exists && inst.Phase == state.PhaseCleanupPending {
-		return inst, ErrTeardownPending
-	}
-	if exists {
-		if err := checkSpec(inst.Spec, opts.Spec); err != nil {
-			return inst, err
-		}
-	} else {
-		inst = s.newInstance(name, opts.Spec)
-	}
-
-	policy, err := s.Cloud.CheckAccess(ctx, inst.Spec.Project)
+	inst, policy, err := s.prepare(ctx, name, opts)
 	if err != nil {
 		return inst, err
 	}
-	if !exists {
-		if err := s.prepareNew(ctx, &inst, policy); err != nil {
-			return inst, err
-		}
-	} else if policy.OSLoginEnforced != (inst.Account.Mode == state.AccountOSLogin) {
-		return inst, fmt.Errorf("OS Login enforcement changed since %s was created; run `scratch down %s` and create it again: %w", name, name, ErrSpecConflict)
-	}
-
 	if err := s.provision(ctx, &inst, policy, opts.Replace); err != nil {
 		return inst, s.fail(&inst, err)
 	}
@@ -77,6 +54,37 @@ func (s *Service) Up(ctx context.Context, name string, opts UpOptions) (state.In
 		return inst, s.fail(&inst, err)
 	}
 	return inst, nil
+}
+
+// prepare loads or creates the record and runs the preflight. Nothing in the
+// cloud is created before it succeeds.
+func (s *Service) prepare(ctx context.Context, name string, opts UpOptions) (state.Instance, Policy, error) {
+	inst, exists, err := s.Store.Load(name)
+	if err != nil {
+		return inst, Policy{}, err
+	}
+	if exists && inst.Phase == state.PhaseCleanupPending {
+		return inst, Policy{}, fmt.Errorf("%w; run `scratch down %s` first", ErrTeardownPending, name)
+	}
+	if exists {
+		if err := checkSpec(inst.Spec, opts.Spec); err != nil {
+			return inst, Policy{}, err
+		}
+	} else {
+		inst = s.newInstance(name, opts.Spec)
+	}
+
+	policy, err := s.Cloud.CheckAccess(ctx, inst.Spec.Project)
+	if err != nil {
+		return inst, policy, err
+	}
+	if !exists {
+		return inst, policy, s.prepareNew(ctx, &inst, policy)
+	}
+	if policy.OSLoginEnforced != (inst.Account.Mode == state.AccountOSLogin) {
+		return inst, policy, fmt.Errorf("OS Login enforcement changed since %s was created; run `scratch down %s` and create it again: %w", name, name, ErrSpecConflict)
+	}
+	return inst, policy, nil
 }
 
 func (s *Service) newInstance(name string, override state.Spec) state.Instance {

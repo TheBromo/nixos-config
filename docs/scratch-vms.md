@@ -152,13 +152,107 @@ instance's public key goes into instance metadata. The SSH alias sets
 operator's own keys and agent are never offered to the VM. If gcloud's login
 has expired, `up` fails before creating anything; run `gcloud auth login`.
 
+## Concurrency
+
+Operations on one name exclude each other: a second `up` or `down` of the same
+name fails at once with "another scratch operation is running". Different names
+run in parallel; they only wait briefly for each other while the shared network
+is applied. Interrupting `scratch` (Ctrl-C) passes SIGINT to the running
+command and gives it time to finish, so OpenTofu can still write its state.
+
+## Troubleshooting
+
+Every failure prints the operation log and the command that continues from
+where it stopped. `scratch list` shows each record's phase and last error next
+to the live VM status.
+
+| Symptom | Meaning and fix |
+| --- | --- |
+| `gcloud has no valid credentials` | Run `gcloud auth login`, then repeat the command. |
+| `missing IAM permissions` | The listed permissions are needed on the project; nothing was created. |
+| `not enough CPU quota` | Pick another `--zone` or `--machine-type`, or free quota. |
+| `SSH ... not ready` | IAP or the guest is slow or broken; `scratch up NAME` retries, the log has the SSH error. |
+| `bootstrap step X` failed | `scratch up NAME` resumes at X on the same VM. Logs on the guest side are in the operation log. |
+| `a Rex host with this label exists` | Somebody else's host is called `scratch-NAME`; rename or remove it in Rex, then `up` again. |
+| `applying would delete or replace the existing VM` | The configuration changed in a way that replaces the VM; `--replace` allows it, `down`+`up` is the clean way. |
+| `list` shows `CLOUD missing` | The VM was deleted outside scratch: `up` creates a new one, `down` cleans up. |
+| `list` shows `no local record` | A labeled VM this machine has no state for (another operator or machine, or deleted state). Check it, then delete it with `gcloud compute instances delete`. |
+| `down` failed, phase `destroying` | Cloud deletion failed (e.g. deletion protection was turned on); state and SSH access are intact. Fix the cause, run `down` again. |
+| `the VM is deleted, but local cleanup failed` | Phase `cleanup-pending`: only local files or the Rex host are left. Fix the cause (shown), run `down` again; `up` refuses until then. |
+| `rex is not on PATH` | Install the Rex app, which provides the `rex` command. |
+
+To look inside a guest: `ssh scratch-NAME`, then `journalctl --user -u rex`,
+`systemctl --user status rex`, `~/.local/state/scratch/ready`, and
+`~/.local/share/scratch/source/`.
+
+## Measurements
+
+Measured on 2026-12-15 with the defaults (`e2-standard-4`, 80 GB
+`pd-balanced`, `europe-west6-b`), two VMs created in parallel from the
+committed tree:
+
+| Step | Time |
+| --- | --- |
+| Preflight and OpenTofu apply (VM creation itself ~16 s) | ~20 s |
+| Boot, host keys published, first SSH through IAP | ~35 s |
+| Bootstrap: Nix install, caches, Home Manager (10.7 GiB closure, all from binary caches) | 3.3–3.7 min |
+| Rex registration and probe | ~3 s |
+| **`scratch up`, cold, total** | **4m20s and 4m52s** |
+| `scratch up` of a ready VM (reconcile, Rex probe) | ~8 s |
+| `scratch down` (instance deletion dominates) | ~63 s |
+
+The source snapshot is about 150 KB. The first `nvim` start on a new VM installs
+and compiles the Neovim configuration's plugins, which takes several minutes;
+the readiness check deliberately does not do that.
+
+## Costs
+
+List prices for `europe-west6` (Zurich) on 2026-12-15, without discounts:
+
+| Resource | Price | Default VM |
+| --- | --- | --- |
+| E2 vCPU | $0.0286 per hour | 4 × = $0.114/h |
+| E2 memory | $0.0038 per GiB-hour | 16 GiB = $0.061/h |
+| Balanced persistent disk | $0.13 per GB-month | 80 GB = $0.014/h |
+| External IPv4 on a running VM | $0.005 per hour | $0.005/h |
+
+So about **$0.19 per hour, $4.70 per day** while a VM exists; scratch has no
+stopped state, and `down` ends all of it. The shared network, subnet and
+firewall cost nothing. IAP TCP forwarding and inbound traffic (the cache
+downloads) are free; outbound traffic is negligible for terminal use.
+
+## Limitations
+
+- State is local: other machines cannot manage or connect to a VM (see Local
+  state). A GCS backend and `scratch attach` would lift this.
+- There is no automatic expiry; a forgotten VM costs money until `down`.
+- Agents are installed but not logged in, and no secrets reach the VM.
+- Ubuntu plus Nix is installed on every launch; a baked NixOS image would cut
+  the bootstrap time.
+- In OS Login mode (not enforced in `chipmind-staging` today, so untested
+  against a real project) the login shell stays bash; `~/.bashrc` loads the
+  Home Manager environment instead.
+
 ## Validation
 
 `nix build .#scratch` runs the Go tests; `nix build .#checks.<system>.scratch-static`
-validates the OpenTofu configurations offline and shellchecks the guest scripts. Both run in CI. Tests that
-create billable resources are never part of CI; run them by hand:
+validates the OpenTofu configurations offline and shellchecks the guest scripts. Both run in CI and cover the lifecycle state machine with fakes: resume after
+every failure point, repeated `up`/`down`, external deletion, failed destroy,
+cleanup tombstones, Rex repair and foreign hosts, locking, source snapshots and
+the SSH config edits.
+
+Checks that create billable resources are never part of CI. Run them by hand,
+and confirm that nothing is left afterwards:
 
 ```sh
-scratch up smoke && ssh scratch-smoke true && scratch down smoke
-gcloud compute disks list --filter=labels.managed-by=scratch   # expect nothing
+scratch up smoke && rex -S scratch-smoke ls && scratch down smoke
+gcloud compute instances list --filter=labels.managed-by=scratch   # expect nothing
+gcloud compute disks list --filter=labels.managed-by=scratch       # expect nothing
 ```
+
+The full acceptance run was done this way on
+2026-12-15: two parallel instances, repeated `up`, conflicting `up`/`down`,
+interrupted bootstrap resumed on the same VM, `down` after a failed bootstrap,
+Rex host removed and repaired, client disconnect, guest reboot (Rex back by
+itself), external deletion, failed cloud deletion (deletion protection),
+failed local cleanup (immutable file) and repeated `down`.

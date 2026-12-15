@@ -1,11 +1,13 @@
 package state
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"syscall"
+	"time"
 )
 
 // Lock takes the exclusive, non-blocking lock for name. The kernel drops it
@@ -28,4 +30,23 @@ func (s Store) Lock(name string) (unlock func(), err error) {
 		return nil, fmt.Errorf("locking %s: %w", path, err)
 	}
 	return func() { f.Close() }, nil //nolint:errcheck,gosec // closing releases the lock
+}
+
+// LockWait takes the lock for name, waiting while another process holds it.
+// Used for the shared foundation, which concurrent `up`s of different names
+// both need briefly.
+func (s Store) LockWait(ctx context.Context, name string, poll time.Duration) (unlock func(), err error) {
+	for {
+		unlock, err := s.Lock(name)
+		if !errors.Is(err, ErrBusy) {
+			return unlock, err
+		}
+		t := time.NewTimer(poll)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return nil, fmt.Errorf("waiting for %s: %w", name, ctx.Err())
+		case <-t.C:
+		}
+	}
 }

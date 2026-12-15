@@ -166,7 +166,7 @@ func envOr(key, fallback string) string {
 
 type realClock struct{}
 
-func (realClock) Now() time.Time { return time.Now() }
+func (realClock) Now() time.Time { return time.Now().UTC() }
 
 func (realClock) Sleep(ctx context.Context, d time.Duration) error {
 	t := time.NewTimer(d)
@@ -199,6 +199,7 @@ func (env *environment) open(name, op string) (*operation, error) {
 	if err := os.MkdirAll(logDir, 0o700); err != nil {
 		return nil, err
 	}
+	pruneLogs(logDir, logRetention)
 	logPath := filepath.Join(logDir, fmt.Sprintf("%s-%s-%s.log", name, time.Now().UTC().Format("20060102T150405Z"), op))
 	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
@@ -250,6 +251,22 @@ func (env *environment) open(name, op string) (*operation, error) {
 		PollInterval:   5 * time.Second,
 	}
 	return &operation{svc: svc, logPath: logPath, close: func() { logFile.Close() }}, nil //nolint:errcheck,gosec // log file
+}
+
+const logRetention = 30 * 24 * time.Hour
+
+// pruneLogs deletes operation logs older than maxAge, best effort.
+func pruneLogs(dir string, maxAge time.Duration) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	cutoff := time.Now().Add(-maxAge)
+	for _, e := range entries {
+		if info, err := e.Info(); err == nil && info.Mode().IsRegular() && info.ModTime().Before(cutoff) {
+			_ = os.Remove(filepath.Join(dir, e.Name())) //nolint:errcheck // best effort
+		}
+	}
 }
 
 func parse(fs *flag.FlagSet, args []string) (string, error) {

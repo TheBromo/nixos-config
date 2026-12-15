@@ -12,7 +12,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
+
+// GracePeriod is how long an interrupted command may take to exit.
+const GracePeriod = 3 * time.Minute
 
 // Command is one process invocation.
 type Command struct {
@@ -59,6 +63,10 @@ type Exec struct {
 // Run returns stdout. Stdout and stderr are both appended to the log.
 func (r Exec) Run(ctx context.Context, cmd Command) ([]byte, error) {
 	c := exec.CommandContext(ctx, cmd.Name, cmd.Args...)
+	// On cancellation ask politely and wait: a killed `tofu apply` can lose
+	// the state of resources it just created.
+	c.Cancel = func() error { return c.Process.Signal(os.Interrupt) }
+	c.WaitDelay = GracePeriod
 	c.Env = append(os.Environ(), cmd.Env...)
 	c.Dir = cmd.Dir
 	c.Stdin = cmd.Stdin

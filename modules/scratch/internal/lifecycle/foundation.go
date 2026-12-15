@@ -14,7 +14,8 @@ func subnetCIDR(n int) string { return fmt.Sprintf("10.88.%d.0/24", n) }
 // returns its subnetwork. It runs on every `up`: an unchanged foundation is a
 // no-op apply, and a deleted one is recreated.
 func (s *Service) ensureFoundation(ctx context.Context, spec state.Spec) (string, error) {
-	unlock, err := s.Store.Lock(state.FoundationName)
+	// Waits: a concurrent `up` of another name holds it only while applying.
+	unlock, err := s.Store.LockWait(ctx, state.FoundationName, s.PollInterval)
 	if err != nil {
 		return "", fmt.Errorf("scratch network: %w", err)
 	}

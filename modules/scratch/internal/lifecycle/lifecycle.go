@@ -153,7 +153,7 @@ type Service struct {
 
 // Errors callers branch on.
 var (
-	ErrTeardownPending = errors.New("a previous `scratch down` did not finish; run `scratch down` again first")
+	ErrTeardownPending = errors.New("a previous `scratch down` did not finish its local cleanup")
 	ErrSpecConflict    = errors.New("the instance already exists with different settings")
 	ErrStillExists     = errors.New("cloud resources still exist after destroy")
 	ErrLocalCleanup    = errors.New("the VM is deleted, but local cleanup failed")

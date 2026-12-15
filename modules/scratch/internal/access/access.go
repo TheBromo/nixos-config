@@ -242,8 +242,9 @@ func removeFile(path string) error {
 	if path == "" {
 		return nil
 	}
+	// The *PathError already names the file.
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("removing %s: %w", path, err)
+		return err
 	}
 	return nil
 }
