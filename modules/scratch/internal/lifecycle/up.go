@@ -48,6 +48,9 @@ func (s *Service) Up(ctx context.Context, name string, opts UpOptions) (state.In
 	if err := s.bootstrap(ctx, &inst, opts); err != nil {
 		return inst, s.fail(&inst, err)
 	}
+	if err := s.workspace(ctx, &inst); err != nil {
+		return inst, s.fail(&inst, err)
+	}
 	// Every run reconciles the registration, which repairs a host removed
 	// or edited in Rex without touching the guest.
 	if err := s.register(ctx, &inst); err != nil {

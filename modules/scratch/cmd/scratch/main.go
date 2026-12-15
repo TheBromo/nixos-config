@@ -51,7 +51,7 @@ var commands = []command{
 	{"up", "NAME [flags]", "create NAME or resume it until it is ready", cmdUp},
 	{"down", "NAME", "delete NAME, its disk and its local access", cmdDown},
 	{"list", "[--json]", "list scratch VMs", cmdList},
-	{"auth", "NAME [flags]", "give NAME's gh and git a GitHub token from this Mac", cmdAuth},
+	{"auth", "NAME [flags]", "give NAME's gh and git a fresh GitHub token from this Mac", cmdAuth},
 }
 
 func usage(w io.Writer) {
@@ -236,12 +236,13 @@ func (env *environment) open(name, op string) (*operation, error) {
 	}
 	g := &guest.SSH{Runner: runner, Access: acc}
 	svc := &lifecycle.Service{
-		GitHub:  g,
-		Sources: &source.Git{Runner: runner, Git: gitBin, Repo: env.repo, Warn: os.Stdout},
-		Guest:   g,
-		Probe:   g,
-		Rex:     &rexhost.CLI{Runner: runner, Rex: rexBin, RemoteTimeout: "60s"},
-		Store:   env.store,
+		Workspace:   g,
+		GitHubToken: githubToken(runner),
+		Sources:     &source.Git{Runner: runner, Git: gitBin, Repo: env.repo, Warn: os.Stdout},
+		Guest:       g,
+		Probe:       g,
+		Rex:         &rexhost.CLI{Runner: runner, Rex: rexBin, RemoteTimeout: "60s"},
+		Store:       env.store,
 		Cloud: &gcp.Cloud{
 			Runner: runner, Tokens: tokens, Gcloud: env.gcloud, Tofu: tofuPath,
 			QuotaProject: env.defaults.Project, Sleep: realClock{}.Sleep,
@@ -256,6 +257,20 @@ func (env *environment) open(name, op string) (*operation, error) {
 		PollInterval:   5 * time.Second,
 	}
 	return &operation{svc: svc, runner: runner, logPath: logPath, close: func() { logFile.Close() }}, nil //nolint:errcheck,gosec // log file
+}
+
+// githubToken is where `up` and `auth` read the token they hand to guests:
+// $SCRATCH_GITHUB_TOKEN_COMMAND, else the login keychain; nil with neither.
+func githubToken(runner run.Runner) lifecycle.TokenSource {
+	src := secret.GitHub{Runner: runner, Command: os.Getenv(secret.CommandVar)}
+	if src.Command == "" {
+		security, err := exec.LookPath("security")
+		if err != nil {
+			return nil
+		}
+		src.Security = security
+	}
+	return src.Token
 }
 
 const logRetention = 30 * 24 * time.Hour
@@ -333,7 +348,7 @@ func cmdUp(ctx context.Context, env *environment, args []string) error {
 		"Rex app: the app does not list hosts added from the command line. Add it once with\n"+
 		"  Add Remote Host… → ssh://%s\n"+
 		"Inside the VM, plain `rex new` uses its own server.\n"+
-		"GitHub for gh and git on the VM: scratch auth %s\n",
+		"Replace the VM's GitHub token: scratch auth %s\n",
 		inst.SSHAlias, inst.SSHAlias, inst.SSHAlias, name)
 	return nil
 }
@@ -378,17 +393,15 @@ func cmdAuth(ctx context.Context, env *environment, args []string) error {
 	if err != nil {
 		return err
 	}
-	security, err := exec.LookPath("security")
-	if err != nil && os.Getenv(secret.CommandVar) == "" {
-		return fmt.Errorf("no keychain (security is not on PATH); set SCRATCH_GITHUB_TOKEN_COMMAND: %w", err)
-	}
 	op, err := env.open(name, "auth")
 	if err != nil {
 		return err
 	}
 	defer op.close()
-	src := secret.GitHub{Runner: op.runner, Security: security, Command: os.Getenv(secret.CommandVar)}
-	if err := op.svc.AuthGitHub(ctx, name, *hostname, src.Token); err != nil {
+	if op.svc.GitHubToken == nil {
+		return fmt.Errorf("no keychain (security is not on PATH); set %s", secret.CommandVar)
+	}
+	if err := op.svc.AuthGitHub(ctx, name, *hostname); err != nil {
 		fmt.Fprintf(os.Stderr, "\nscratch auth %s failed: %v\n  log: %s\n", name, err, op.logPath) //nolint:errcheck // report
 		return errors.New("failed")
 	}

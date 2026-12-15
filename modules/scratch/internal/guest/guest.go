@@ -6,6 +6,7 @@ package guest
 import (
 	"context"
 	"embed"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -35,10 +36,22 @@ type SSH struct {
 var (
 	_ lifecycle.Guest       = (*SSH)(nil)
 	_ lifecycle.ProbeReader = (*SSH)(nil)
-	_ lifecycle.GitHubLogin = (*SSH)(nil)
+	_ lifecycle.Workspace   = (*SSH)(nil)
 )
 
-// LoginGitHub implements lifecycle.GitHubLogin. The token travels on stdin
+// CloneRepos implements lifecycle.Workspace.
+func (g *SSH) CloneRepos(ctx context.Context, inst state.Instance) error {
+	err := g.script(ctx, inst, "repos.sh", "sh", nil)
+	if exit := (*run.ExitError)(nil); errors.As(err, &exit) && exit.Code == reposMissingExit {
+		return fmt.Errorf("%w: %s", lifecycle.ErrReposMissing, strings.TrimSpace(exit.Stderr))
+	}
+	return err
+}
+
+// reposMissingExit is repos.sh's exit status when some clones failed.
+const reposMissingExit = 3
+
+// LoginGitHub implements lifecycle.Workspace. The token travels on stdin
 // only: never in an argument, the environment or the operation log.
 func (g *SSH) LoginGitHub(ctx context.Context, inst state.Instance, hostname, token string) error {
 	body, err := scripts.ReadFile("scripts/github.sh")
@@ -76,6 +89,13 @@ func (g *SSH) Run(ctx context.Context, inst state.Instance, step lifecycle.Step,
 		return g.script(ctx, inst, "caches.sh", "bash", nil, id)
 	case lifecycle.StepLinger:
 		return g.script(ctx, inst, "linger.sh", "bash", nil)
+	case lifecycle.StepDocker:
+		if err := g.script(ctx, inst, "docker.sh", "bash", nil, id); err != nil {
+			return err
+		}
+		// The docker group applies to new logins only.
+		g.Access.Disconnect(ctx, inst)
+		return nil
 	case lifecycle.StepActivate:
 		return g.script(ctx, inst, "activate.sh", "bash", nil, id)
 	case lifecycle.StepShell:

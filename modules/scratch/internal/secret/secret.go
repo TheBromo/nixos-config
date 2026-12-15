@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/thebromo/nixos-config/scratch/internal/lifecycle"
 	"github.com/thebromo/nixos-config/scratch/internal/run"
 )
 
@@ -22,7 +23,7 @@ const errSecItemNotFound = 44
 const CommandVar = "SCRATCH_GITHUB_TOKEN_COMMAND"
 
 // ErrNoToken means no token is stored for the hostname.
-var ErrNoToken = errors.New("no GitHub token stored")
+var ErrNoToken = lifecycle.ErrNoToken
 
 // GitHub reads the token scratch hands to guests: from Command if set (run
 // with sh, SCRATCH_GITHUB_HOST in its environment, the token on stdout),

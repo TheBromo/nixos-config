@@ -163,7 +163,7 @@ type fixture struct {
 	sources *fakeSources
 	guest   *fakeGuest
 	rex     *fakeRex
-	github  *fakeGitHub
+	ws      *fakeWorkspace
 }
 
 func newFixture(t *testing.T) fixture {
@@ -174,18 +174,18 @@ func newFixture(t *testing.T) fixture {
 	sources := &fakeSources{head: "rev1"}
 	g := &fakeGuest{}
 	rex := &fakeRex{probes: map[string]string{}}
-	gh := &fakeGitHub{}
+	ws := &fakeWorkspace{}
 	svc := &Service{
-		GitHub:  gh,
-		Rex:     rex,
-		Probe:   rex,
-		Sources: sources,
-		Guest:   g,
-		Store:   state.Store{Root: t.TempDir()},
-		Cloud:   cloud,
-		Access:  acc,
-		Clock:   &fakeClock{now: time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)},
-		Out:     io.Discard,
+		Workspace: ws,
+		Rex:       rex,
+		Probe:     rex,
+		Sources:   sources,
+		Guest:     g,
+		Store:     state.Store{Root: t.TempDir()},
+		Cloud:     cloud,
+		Access:    acc,
+		Clock:     &fakeClock{now: time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)},
+		Out:       io.Discard,
 		Defaults: Defaults{
 			Project: "proj", Zone: "europe-west6-b", MachineType: "e2-standard-4",
 			DiskSizeGB: 80, DiskType: "pd-balanced", User: "manuel",
@@ -195,7 +195,7 @@ func newFixture(t *testing.T) fixture {
 		SSHTimeout:     time.Minute,
 		PollInterval:   5 * time.Second,
 	}
-	return fixture{svc: svc, cloud: cloud, access: acc, sources: sources, guest: g, rex: rex, github: gh}
+	return fixture{svc: svc, cloud: cloud, access: acc, sources: sources, guest: g, rex: rex, ws: ws}
 }
 
 func (f fixture) load(t *testing.T, name string) (state.Instance, bool) {
@@ -303,10 +303,20 @@ func (r *fakeRex) ReadProbe(_ context.Context, inst state.Instance) (string, err
 	return r.probes[inst.SSHAlias], nil
 }
 
-// fakeGitHub records the logins it received.
-type fakeGitHub struct{ logins []string }
+// fakeWorkspace records the logins and clone runs it received; cloneErr
+// fails clones until cleared.
+type fakeWorkspace struct {
+	logins   []string
+	clones   int
+	cloneErr error
+}
 
-func (g *fakeGitHub) LoginGitHub(_ context.Context, inst state.Instance, hostname, token string) error {
-	g.logins = append(g.logins, inst.Name+"@"+hostname+"="+token)
+func (w *fakeWorkspace) LoginGitHub(_ context.Context, inst state.Instance, hostname, token string) error {
+	w.logins = append(w.logins, inst.Name+"@"+hostname+"="+token)
 	return nil
+}
+
+func (w *fakeWorkspace) CloneRepos(context.Context, state.Instance) error {
+	w.clones++
+	return w.cloneErr
 }

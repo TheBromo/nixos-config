@@ -2,11 +2,12 @@ usage() {
   printf 'Usage: wsswitch [DIRECTORY]\n' >&2
 }
 
-rex_bin="$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"
+rex_bin=@rex_bin@
+rex_server=@rex_server@
 
 # Ignore inherited remote server routing: this picker is machine-local.
 rex_local() {
-  "$rex_bin" --server "unix://$HOME/Library/Application%20Support/rex/server.sock" "$@"
+  "$rex_bin" --server "$rex_server" "$@"
 }
 
 worktree_root=@worktree_root@

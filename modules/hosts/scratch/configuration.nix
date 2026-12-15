@@ -7,7 +7,21 @@
 { self, inputs, ... }:
 {
   flake.homeModules.scratchConfiguration =
-    { config, lib, ... }:
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
+    let
+      # Cloned into $HOME by `scratch up` once GitHub access is set up (see
+      # `scratch auth`); an existing checkout is never touched. The Neovim
+      # config is cloned to ~/.config/nvim by homeModules.nvimConfig.
+      repos = {
+        "Development/chipmind" = "https://github.com/chipmind/chipmind";
+        "Development/nixos-config" = "https://github.com/thebromo/nixos-config.git";
+      };
+    in
     {
       nixpkgs.config.allowUnfree = true;
 
@@ -21,7 +35,19 @@
         # Linux Rex: the CLI plus a personal server as a systemd user
         # service. The workstation's homeModules.rex is macOS-only.
         inputs.rex.homeManagerModules.default
+        # Ctrl+F project switcher, against the VM's own Rex server.
+        self.homeModules.wsswitch
       ];
+
+      # The Docker CLI with buildx and compose. The daemon is root's: the
+      # scratch bootstrap runs dockerd from the same nixpkgs as a system
+      # service and adds the account to the docker group.
+      home.packages = [ pkgs.docker-client ];
+
+      # One "PATH URL" per line, PATH relative to $HOME.
+      xdg.configFile."scratch/repos".text = lib.concatStrings (
+        lib.mapAttrsToList (path: url: "${path} ${url}\n") repos
+      );
 
       # Rex is unfree and not redistributable, so it follows the same switch
       # as claude-code: CI builds the profile for the public cache without it.

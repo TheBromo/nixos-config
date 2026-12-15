@@ -452,15 +452,15 @@ func TestAuthGitHubNeedsABootstrappedVM(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	reads := 0
-	read := func(_ context.Context, host string) (string, error) { reads++; return "tok-" + host, nil }
-	if err := f.svc.AuthGitHub(ctx, "exp", "github.com", read); err == nil {
+	f.svc.GitHubToken = func(_ context.Context, host string) (string, error) { reads++; return "tok-" + host, nil }
+	if err := f.svc.AuthGitHub(ctx, "exp", "github.com"); err == nil {
 		t.Fatal("auth without a VM succeeded")
 	}
 	f.guest.failAt = StepActivate
 	if _, err := f.svc.Up(ctx, "exp", UpOptions{}); err == nil {
 		t.Fatal("up should have failed")
 	}
-	if err := f.svc.AuthGitHub(ctx, "exp", "github.com", read); !errors.Is(err, ErrNotReady) {
+	if err := f.svc.AuthGitHub(ctx, "exp", "github.com"); !errors.Is(err, ErrNotReady) {
 		t.Fatalf("got %v, want ErrNotReady", err)
 	}
 	if reads != 0 {
@@ -469,11 +469,12 @@ func TestAuthGitHubNeedsABootstrappedVM(t *testing.T) {
 	if _, err := f.svc.Up(ctx, "exp", UpOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.svc.AuthGitHub(ctx, "exp", "github.com", read); err != nil {
+	if err := f.svc.AuthGitHub(ctx, "exp", "github.zhaw.ch"); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.github.logins) != 1 || f.github.logins[0] != "exp@github.com=tok-github.com" {
-		t.Fatalf("logins %v", f.github.logins)
+	want := []string{"exp@github.com=tok-github.com", "exp@github.zhaw.ch=tok-github.zhaw.ch"}
+	if len(f.ws.logins) != 2 || f.ws.logins[0] != want[0] || f.ws.logins[1] != want[1] {
+		t.Fatalf("logins %v, want %v", f.ws.logins, want)
 	}
 }
 
@@ -484,13 +485,87 @@ func TestAuthGitHubWaitsForNobody(t *testing.T) {
 	if _, err := f.svc.Up(ctx, "exp", UpOptions{}); err != nil {
 		t.Fatal(err)
 	}
+	f.svc.GitHubToken = func(context.Context, string) (string, error) { return "t", nil }
 	unlock, err := f.svc.Store.Lock("exp")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer unlock()
-	err = f.svc.AuthGitHub(ctx, "exp", "github.com", func(context.Context, string) (string, error) { return "t", nil })
-	if !errors.Is(err, state.ErrBusy) {
+	if err := f.svc.AuthGitHub(ctx, "exp", "github.com"); !errors.Is(err, state.ErrBusy) {
 		t.Fatalf("got %v, want ErrBusy", err)
+	}
+}
+
+func TestUpHandsOverTheTokenOnceAndClones(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := context.Background()
+	reads := 0
+	f.svc.GitHubToken = func(context.Context, string) (string, error) { reads++; return "tok", nil }
+	for range 2 {
+		inst, err := f.svc.Up(ctx, "exp", UpOptions{})
+		if err != nil || inst.Phase != state.PhaseReady {
+			t.Fatalf("up: %v %s", err, inst.Phase)
+		}
+	}
+	if reads != 1 || len(f.ws.logins) != 1 || f.ws.clones != 1 {
+		t.Fatalf("reads %d, logins %v, clones %d; want one each", reads, f.ws.logins, f.ws.clones)
+	}
+	// A new source clones what its list adds; the token is not asked again.
+	f.sources.head = "rev2"
+	if _, err := f.svc.Up(ctx, "exp", UpOptions{Update: true}); err != nil {
+		t.Fatal(err)
+	}
+	if reads != 1 || f.ws.clones != 2 {
+		t.Fatalf("after update: reads %d, clones %d", reads, f.ws.clones)
+	}
+}
+
+func TestUpWithoutATokenStillGetsReady(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := context.Background()
+	f.svc.GitHubToken = func(context.Context, string) (string, error) { return "", ErrNoToken }
+	inst, err := f.svc.Up(ctx, "exp", UpOptions{})
+	if err != nil || inst.Phase != state.PhaseReady {
+		t.Fatalf("up: %v %s", err, inst.Phase)
+	}
+	if len(f.ws.logins) != 0 || f.ws.clones != 1 {
+		t.Fatalf("logins %v, clones %d", f.ws.logins, f.ws.clones)
+	}
+}
+
+func TestFailedTokenReadStopsUpBeforeReady(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := context.Background()
+	f.svc.GitHubToken = func(context.Context, string) (string, error) { return "", errors.New("touch id cancelled") }
+	if _, err := f.svc.Up(ctx, "exp", UpOptions{}); err == nil {
+		t.Fatal("up succeeded without the token")
+	}
+	inst, _ := f.load(t, "exp")
+	if inst.Phase != state.PhaseBootstrapped {
+		t.Fatalf("phase %s", inst.Phase)
+	}
+}
+
+func TestFailedClonesAreRetried(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := context.Background()
+	f.ws.cloneErr = ErrReposMissing
+	if inst, err := f.svc.Up(ctx, "exp", UpOptions{}); err != nil || inst.Phase != state.PhaseReady {
+		t.Fatalf("a failed clone blocked up: %v %s", err, inst.Phase)
+	}
+	f.ws.cloneErr = nil
+	f.svc.GitHubToken = func(context.Context, string) (string, error) { return "tok", nil }
+	if err := f.svc.AuthGitHub(ctx, "exp", "github.com"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.Up(ctx, "exp", UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if f.ws.clones != 2 {
+		t.Fatalf("clones %d, want 2 (failed, then retried by auth only)", f.ws.clones)
 	}
 }

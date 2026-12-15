@@ -133,17 +133,20 @@ type Clock interface {
 
 // Service runs the lifecycle operations.
 type Service struct {
-	Store    state.Store
-	Cloud    Cloud
-	Access   Access
-	Sources  Sources
-	Guest    Guest
-	Rex      Rex
-	Probe    ProbeReader
-	GitHub   GitHubLogin
-	Clock    Clock
-	Out      io.Writer
-	Defaults Defaults
+	Store   state.Store
+	Cloud   Cloud
+	Access  Access
+	Sources Sources
+	Guest   Guest
+	Rex     Rex
+	Probe   ProbeReader
+	// Workspace and GitHubToken set up GitHub access and checkouts after
+	// the bootstrap. GitHubToken may be nil: then no token is handed over.
+	Workspace   Workspace
+	GitHubToken TokenSource
+	Clock       Clock
+	Out         io.Writer
+	Defaults    Defaults
 	// NewGeneration returns a fresh random generation label.
 	NewGeneration func() string
 	// Timeouts.
