@@ -90,6 +90,10 @@ func (s *Service) destroy(ctx context.Context, inst *state.Instance) error {
 }
 
 func (s *Service) cleanupLocal(ctx context.Context, inst *state.Instance) error {
+	// Rex first: it reaches the host through the SSH alias removed below.
+	if err := s.unregister(ctx, inst); err != nil {
+		return fmt.Errorf("removing the Rex host: %w", err)
+	}
 	s.say("removing local access for %s", inst.SSHAlias)
 	if err := s.Access.Remove(ctx, inst); err != nil {
 		return err

@@ -22,6 +22,9 @@ const (
 	// StepCaches installs the root-owned binary caches from the source's
 	// nixCustomConf. Per source.
 	StepCaches Step = "caches"
+	// StepLinger keeps the account's systemd user manager, and so the Rex
+	// server, running without a login session and across reboots.
+	StepLinger Step = "linger"
 	// StepActivate builds and activates the Home Manager profile. Per source.
 	StepActivate Step = "activate"
 	// StepShell makes the profile's zsh the login shell.
@@ -32,14 +35,14 @@ const (
 )
 
 // Steps is the bootstrap order.
-var Steps = []Step{StepNix, StepSource, StepCaches, StepActivate, StepShell, StepVerify}
+var Steps = []Step{StepNix, StepSource, StepCaches, StepLinger, StepActivate, StepShell, StepVerify}
 
 // perSource reports whether the step depends on the deployed source.
 func (s Step) perSource() bool {
 	switch s {
 	case StepSource, StepCaches, StepActivate, StepVerify:
 		return true
-	case StepNix, StepShell:
+	case StepNix, StepLinger, StepShell:
 		return false
 	}
 	return true

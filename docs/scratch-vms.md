@@ -5,6 +5,7 @@ repository's headless Home Manager profile.
 
 ```sh
 scratch up experiment     # create, or resume/reconcile, "experiment"
+rex -S scratch-experiment # the VM as a Rex host (also in the Rex app)
 ssh scratch-experiment    # SSH alias through IAP
 scratch list              # local records next to the labeled VMs in the project
 scratch down experiment   # delete the VM, its boot disk and local access
@@ -37,11 +38,37 @@ also available as `nix run .#scratch`.
      `~/.local/share/scratch/source/ID`;
    - `caches`: installs the snapshot's `nixCustomConf` root-owned as
      `/etc/nix/nix.custom.conf` (the same caches as `make nix-conf`);
+   - `linger`: `loginctl enable-linger` for the account, so its systemd user
+     manager, and the Rex server in it, runs without a login and from boot;
    - `activate`: builds `self.lib.scratchHome` for the guest account and
      activates it; Ubuntu's skeleton dotfiles are kept as `*.pre-scratch`;
    - `shell`: makes the profile's zsh the login shell (metadata accounts);
    - `verify`: checks the toolchain as a noninteractive SSH command sees it
      and writes `~/.local/state/scratch/ready` with the snapshot ID.
+
+7. Registers the Rex host `scratch-NAME` with the endpoint
+   `ssh://scratch-NAME` and proves it works: a command started through Rex on
+   the VM writes a random nonce, which is read back over SSH. (`rex hosts
+   check` alone is not enough; it succeeds for unreachable hosts.) Only then is
+   the VM `ready`.
+
+The guest's Rex comes from the official flake (`inputs.rex`, pinned in
+`flake.lock`): `programs.rex` installs the CLI and the SSH TERM fallback,
+`services.rex` runs the personal server as the systemd user service `rex`.
+Sessions survive client disconnects; after a guest reboot the service starts
+again on its own. Rex uses SSH as its only transport; no Rex port is exposed.
+
+### Rex registration
+
+The Rex host is owned by its ID, recorded at creation. Every `up` reconciles
+it without touching the guest: a host removed in Rex is added again, an edited
+endpoint is reset. A host with the same label (Rex ignores case) that scratch
+did not create is never edited or removed; `up` stops and says so, and `down`
+leaves it alone.
+
+Host labels sync through the Rex home, so other devices list `scratch-NAME`.
+Only this machine can reach it: the SSH alias, key and IAP credentials are
+local.
 
 ### Source snapshots
 
@@ -83,8 +110,9 @@ variables `SCRATCH_PROJECT`, `SCRATCH_ZONE`, `SCRATCH_MACHINE_TYPE`,
    state: exactly the VM this record created, never anything matched by name.
 2. Confirms through the API that the VM (by immutable ID) and its boot disk are
    gone. Only then is the record marked `cleanup-pending`.
-3. Removes the SSH alias, pinned host keys, the instance's SSH identity and, in
-   OS Login mode, the key on the OS Login profile.
+3. Removes the Rex host (only if it is the recorded one), then the SSH alias,
+   pinned host keys, the instance's SSH identity and, in OS Login mode, the key
+   on the OS Login profile.
 4. Deletes the local record.
 
 If step 1 or 2 fails, everything is kept, including SSH access, and `down` (or

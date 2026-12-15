@@ -32,7 +32,18 @@ type SSH struct {
 	Access *access.Local
 }
 
-var _ lifecycle.Guest = (*SSH)(nil)
+var (
+	_ lifecycle.Guest       = (*SSH)(nil)
+	_ lifecycle.ProbeReader = (*SSH)(nil)
+)
+
+// ReadProbe implements lifecycle.ProbeReader.
+func (g *SSH) ReadProbe(ctx context.Context, inst state.Instance) (string, error) {
+	cmd := g.Access.Command(inst, "cat \"$HOME\"/"+quote(lifecycle.ProbeFile))
+	cmd.Quiet = true
+	out, err := g.Runner.Run(ctx, cmd)
+	return strings.TrimSpace(string(out)), err
+}
 
 // Run implements lifecycle.Guest.
 func (g *SSH) Run(ctx context.Context, inst state.Instance, step lifecycle.Step, snap lifecycle.Snapshot) error {
@@ -49,6 +60,8 @@ func (g *SSH) Run(ctx context.Context, inst state.Instance, step lifecycle.Step,
 		return g.script(ctx, inst, "source.sh", "bash", f, id)
 	case lifecycle.StepCaches:
 		return g.script(ctx, inst, "caches.sh", "bash", nil, id)
+	case lifecycle.StepLinger:
+		return g.script(ctx, inst, "linger.sh", "bash", nil)
 	case lifecycle.StepActivate:
 		return g.script(ctx, inst, "activate.sh", "bash", nil, id)
 	case lifecycle.StepShell:

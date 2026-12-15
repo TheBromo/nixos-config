@@ -29,6 +29,7 @@ import (
 	"github.com/thebromo/nixos-config/scratch/internal/gcp"
 	"github.com/thebromo/nixos-config/scratch/internal/guest"
 	"github.com/thebromo/nixos-config/scratch/internal/lifecycle"
+	"github.com/thebromo/nixos-config/scratch/internal/rexhost"
 	"github.com/thebromo/nixos-config/scratch/internal/run"
 	"github.com/thebromo/nixos-config/scratch/internal/source"
 	"github.com/thebromo/nixos-config/scratch/internal/state"
@@ -223,11 +224,22 @@ func (env *environment) open(name, op string) (*operation, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The Mac's rex lives in the app bundle, which the app puts on PATH.
+	rexBin, err := exec.LookPath("rex")
+	if err != nil {
+		return nil, fmt.Errorf("rex is not on PATH (install the Rex app): %w", err)
+	}
+	g := &guest.SSH{Runner: runner, Access: acc}
 	svc := &lifecycle.Service{
-		Sources:        &source.Git{Runner: runner, Git: gitBin, Repo: env.repo, Warn: os.Stdout},
-		Guest:          &guest.SSH{Runner: runner, Access: acc},
-		Store:          env.store,
-		Cloud:          &gcp.Cloud{Runner: runner, Tokens: tokens, Gcloud: env.gcloud, Tofu: tofuPath},
+		Sources: &source.Git{Runner: runner, Git: gitBin, Repo: env.repo, Warn: os.Stdout},
+		Guest:   g,
+		Probe:   g,
+		Rex:     &rexhost.CLI{Runner: runner, Rex: rexBin, RemoteTimeout: "60s"},
+		Store:   env.store,
+		Cloud: &gcp.Cloud{
+			Runner: runner, Tokens: tokens, Gcloud: env.gcloud, Tofu: tofuPath,
+			QuotaProject: env.defaults.Project, Sleep: realClock{}.Sleep,
+		},
 		Access:         acc,
 		Clock:          realClock{},
 		Out:            os.Stdout,
@@ -291,7 +303,7 @@ func cmdUp(ctx context.Context, env *environment, args []string) error {
 	if err != nil {
 		return failure(op, name, "up", err)
 	}
-	fmt.Printf("\n%s is %s after %s\n  ssh %s\n", name, inst.Phase, time.Since(start).Round(time.Second), inst.SSHAlias) //nolint:errcheck // result
+	fmt.Printf("\n%s is %s after %s\n  ssh %s\n  rex -S %s\n", name, inst.Phase, time.Since(start).Round(time.Second), inst.SSHAlias, inst.SSHAlias) //nolint:errcheck // result
 	if inst.Source != nil {
 		fmt.Printf("  source %s\n", inst.Source.ID()) //nolint:errcheck // result
 	}

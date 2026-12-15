@@ -56,6 +56,10 @@ type Cloud struct {
 	Gcloud string
 	Tofu   string
 	HTTP   *http.Client
+	// QuotaProject is billed for API requests; usually the scratch project.
+	QuotaProject string
+	// Sleep waits between API retries.
+	Sleep func(ctx context.Context, d time.Duration) error
 }
 
 var _ lifecycle.Cloud = (*Cloud)(nil)
@@ -65,7 +69,7 @@ func (c *Cloud) api() api {
 	if client == nil {
 		client = &http.Client{Timeout: 60 * time.Second}
 	}
-	return api{http: client, tokens: c.Tokens}
+	return api{http: client, tokens: c.Tokens, quotaProject: c.QuotaProject, sleep: c.Sleep}
 }
 
 // CheckAccess implements lifecycle.Cloud.

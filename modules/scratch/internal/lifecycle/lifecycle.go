@@ -138,6 +138,8 @@ type Service struct {
 	Access   Access
 	Sources  Sources
 	Guest    Guest
+	Rex      Rex
+	Probe    ProbeReader
 	Clock    Clock
 	Out      io.Writer
 	Defaults Defaults

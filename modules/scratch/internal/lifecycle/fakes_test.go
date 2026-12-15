@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -161,6 +162,7 @@ type fixture struct {
 	access  *fakeAccess
 	sources *fakeSources
 	guest   *fakeGuest
+	rex     *fakeRex
 }
 
 func newFixture(t *testing.T) fixture {
@@ -170,7 +172,10 @@ func newFixture(t *testing.T) fixture {
 	gen := 0
 	sources := &fakeSources{head: "rev1"}
 	g := &fakeGuest{}
+	rex := &fakeRex{probes: map[string]string{}}
 	svc := &Service{
+		Rex:     rex,
+		Probe:   rex,
 		Sources: sources,
 		Guest:   g,
 		Store:   state.Store{Root: t.TempDir()},
@@ -187,7 +192,7 @@ func newFixture(t *testing.T) fixture {
 		SSHTimeout:     time.Minute,
 		PollInterval:   5 * time.Second,
 	}
-	return fixture{svc: svc, cloud: cloud, access: acc, sources: sources, guest: g}
+	return fixture{svc: svc, cloud: cloud, access: acc, sources: sources, guest: g, rex: rex}
 }
 
 func (f fixture) load(t *testing.T, name string) (state.Instance, bool) {
@@ -230,4 +235,67 @@ func (g *fakeGuest) Run(_ context.Context, inst state.Instance, step Step, snap 
 	}
 	g.ran = append(g.ran, inst.InstanceID+":"+step.key(snap.Source))
 	return nil
+}
+
+// fakeRex is a host list plus guests that run probe commands.
+type fakeRex struct {
+	hosts     []RexHost
+	nextID    int
+	removeErr error
+	runErr    error
+	// probes maps a label to the nonce its last command wrote.
+	probes map[string]string
+}
+
+func (r *fakeRex) Hosts(context.Context) ([]RexHost, error) {
+	return append([]RexHost(nil), r.hosts...), nil
+}
+
+func (r *fakeRex) Add(_ context.Context, label, endpoint string) error {
+	r.nextID++
+	r.hosts = append(r.hosts, RexHost{ID: "host:" + strconv.Itoa(r.nextID), Label: label, Endpoints: []string{endpoint}})
+	return nil
+}
+
+func (r *fakeRex) SetEndpoint(_ context.Context, label, endpoint string) error {
+	for i := range r.hosts {
+		if r.hosts[i].Label == label {
+			r.hosts[i].Endpoints = []string{endpoint}
+		}
+	}
+	return nil
+}
+
+func (r *fakeRex) Remove(_ context.Context, label string) error {
+	if r.removeErr != nil {
+		return r.removeErr
+	}
+	kept := r.hosts[:0]
+	for _, h := range r.hosts {
+		if h.Label != label {
+			kept = append(kept, h)
+		}
+	}
+	r.hosts = kept
+	return nil
+}
+
+func (r *fakeRex) Run(_ context.Context, label, command string) error {
+	if r.runErr != nil {
+		return r.runErr
+	}
+	// The command is `... printf %s NONCE > ...`.
+	fields := strings.Fields(command)
+	for i, f := range fields {
+		if f == "%s" && i+1 < len(fields) {
+			r.probes[label] = fields[i+1]
+		}
+	}
+	return nil
+}
+
+func (r *fakeRex) EndRun(context.Context, string) {}
+
+func (r *fakeRex) ReadProbe(_ context.Context, inst state.Instance) (string, error) {
+	return r.probes[inst.SSHAlias], nil
 }

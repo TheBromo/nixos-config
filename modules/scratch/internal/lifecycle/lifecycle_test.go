@@ -18,7 +18,7 @@ func TestUpCreatesAndRepeatedUpReusesTheVM(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first.Phase != state.PhaseBootstrapped || first.InstanceID == "" {
+	if first.Phase != state.PhaseReady || first.InstanceID == "" {
 		t.Fatalf("after up: phase %s id %q", first.Phase, first.InstanceID)
 	}
 	if first.Account != (state.Account{Mode: state.AccountMetadata, User: "manuel", Home: "/home/manuel"}) {
@@ -83,7 +83,7 @@ func TestUpRecreatesAnExternallyDeletedVM(t *testing.T) {
 	if second.InstanceID == first.InstanceID || second.Generation == first.Generation {
 		t.Fatalf("expected a new VM and generation, got id %s gen %s", second.InstanceID, second.Generation)
 	}
-	if second.Phase != state.PhaseBootstrapped {
+	if second.Phase != state.PhaseReady {
 		t.Fatalf("phase %s", second.Phase)
 	}
 	// The new VM is bootstrapped from scratch, not assumed configured.
@@ -323,5 +323,101 @@ func TestBootstrappedVMIsOnlyRedeployedWithUpdate(t *testing.T) {
 		if n := countPrefix(steps, step.key(*inst.Source)); n != want {
 			t.Errorf("update ran %s %d times, want %d (%v)", step, n, want, steps)
 		}
+	}
+}
+
+func TestUpRegistersAndRepairsTheRexHost(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := context.Background()
+	inst, err := f.svc.Up(ctx, "exp", UpOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.rex.hosts) != 1 || f.rex.hosts[0].ID != inst.Artifacts.RexHostID || f.rex.hosts[0].Endpoints[0] != "ssh://scratch-exp" {
+		t.Fatalf("hosts %+v, recorded %q", f.rex.hosts, inst.Artifacts.RexHostID)
+	}
+	ran := len(f.guest.ran)
+
+	// Edited endpoint: repaired in place.
+	f.rex.hosts[0].Endpoints = []string{"ssh://elsewhere"}
+	if _, err := f.svc.Up(ctx, "exp", UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if f.rex.hosts[0].Endpoints[0] != "ssh://scratch-exp" {
+		t.Fatalf("endpoint not repaired: %+v", f.rex.hosts)
+	}
+	// Removed in Rex: added again, same VM, no bootstrap.
+	f.rex.hosts = nil
+	again, err := f.svc.Up(ctx, "exp", UpOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.rex.hosts) != 1 || again.Artifacts.RexHostID != f.rex.hosts[0].ID || again.InstanceID != inst.InstanceID {
+		t.Fatalf("not re-registered: %+v %+v", f.rex.hosts, again.Artifacts)
+	}
+	if len(f.guest.ran) != ran {
+		t.Fatalf("repair re-ran bootstrap steps: %v", f.guest.ran[ran:])
+	}
+}
+
+func TestForeignRexHostIsNeverTouched(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := context.Background()
+	foreign := RexHost{ID: "host:theirs", Label: "Scratch-Exp", Endpoints: []string{"studio.example"}}
+	f.rex.hosts = []RexHost{foreign}
+	_, err := f.svc.Up(ctx, "exp", UpOptions{})
+	if !errors.Is(err, ErrRexLabelTaken) {
+		t.Fatalf("got %v, want ErrRexLabelTaken", err)
+	}
+	inst, _ := f.load(t, "exp")
+	if inst.Phase != state.PhaseBootstrapped {
+		t.Fatalf("phase %s", inst.Phase)
+	}
+	if _, err := f.svc.Down(ctx, "exp"); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.rex.hosts) != 1 || f.rex.hosts[0].ID != foreign.ID || f.rex.hosts[0].Endpoints[0] != foreign.Endpoints[0] {
+		t.Fatalf("foreign host changed: %+v", f.rex.hosts)
+	}
+}
+
+func TestFailedRexProbeIsRetryable(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := context.Background()
+	f.rex.runErr = errors.New("connection refused")
+	if _, err := f.svc.Up(ctx, "exp", UpOptions{}); !errors.Is(err, ErrNotReady) {
+		t.Fatalf("got %v, want ErrNotReady", err)
+	}
+	f.rex.runErr = nil
+	inst, err := f.svc.Up(ctx, "exp", UpOptions{})
+	if err != nil || inst.Phase != state.PhaseReady {
+		t.Fatalf("retry: %v %s", err, inst.Phase)
+	}
+}
+
+func TestDownRemovesTheRexHostAndRetriesAFailedRemoval(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := context.Background()
+	if _, err := f.svc.Up(ctx, "exp", UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	f.rex.removeErr = errors.New("home away")
+	if _, err := f.svc.Down(ctx, "exp"); !errors.Is(err, ErrLocalCleanup) {
+		t.Fatalf("got %v, want ErrLocalCleanup", err)
+	}
+	inst, _ := f.load(t, "exp")
+	if inst.Phase != state.PhaseCleanupPending || !f.access.configured["exp"] {
+		t.Fatalf("phase %s, access kept %v", inst.Phase, f.access.configured["exp"])
+	}
+	f.rex.removeErr = nil
+	if _, err := f.svc.Down(ctx, "exp"); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.rex.hosts) != 0 || f.access.configured["exp"] {
+		t.Fatalf("left behind: hosts %+v access %v", f.rex.hosts, f.access.configured)
 	}
 }

@@ -4,10 +4,10 @@
 #
 # The account is a parameter, because an OS Login project hands out its own
 # POSIX user names instead of "manuel".
-{ self, ... }:
+{ self, inputs, ... }:
 {
   flake.homeModules.scratchConfiguration =
-    { lib, ... }:
+    { config, lib, ... }:
     {
       nixpkgs.config.allowUnfree = true;
 
@@ -18,7 +18,22 @@
         # /etc/nix/nix.custom.conf, like `make nix-conf` on the Mac.
         (self.lib.nixSettingsModule { trustedUser = false; })
         self.homeModules.headless
+        # Linux Rex: the CLI plus a personal server as a systemd user
+        # service. The workstation's homeModules.rex is macOS-only.
+        inputs.rex.homeManagerModules.default
       ];
+
+      # Rex is unfree and not redistributable, so it follows the same switch
+      # as claude-code: CI builds the profile for the public cache without it.
+      programs.rex.enable = config.custom.nonRedistributable.enable;
+      # Kept running after logout and started at boot by the account's
+      # lingering, which the scratch bootstrap enables (root is needed).
+      services.rex.enable = config.custom.nonRedistributable.enable;
+      # Lets programs.rex add its TERM fallback to ~/.ssh/config.
+      programs.ssh = {
+        enable = true;
+        enableDefaultConfig = false;
+      };
 
       home = {
         username = lib.mkDefault "manuel";

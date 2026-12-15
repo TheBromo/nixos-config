@@ -82,7 +82,7 @@ jobs:
             extra-trusted-public-keys = thebromo.cachix.org-1:AeGbfUhNKrV+Zccnn038ZlJC0TKB8q8ijmps8LlA9M8= nix-community.cachix.org-1:mB9FSh9qf2dCimDSUo8Zy7bkq5CX+/rkCWyvRCYg3Fs= ghostty.cachix.org-1:QB389yTa6gTyneehvqG58y0WnHjQOqgnA+wBnpWWxns=
       # ci-<host> is the host closure without anything whose licence forbids
       # republication: the git-crypt encrypted font (CI holds no key anyway), the
-      # claude-code binary and 1password-cli.
+      # claude-code binary, 1password-cli and the Rex binary (scratch profile).
       #
       # Note the ordering: build, verify, then push. cachix/cachix-action is
       # deliberately not used, because its post step pushes whatever landed in
@@ -99,7 +99,7 @@ jobs:
           # Version-anchored: home-manager also generates an unrestricted
           # claude-code-hm-plugin, which a bare '-claude-code-' would match.
           bad=$(nix path-info -r "${{ steps.build.outputs.out }}" \
-            | grep -E -- '-claude-code-[0-9]|-TX-02$|-1password-cli-[0-9]' || true)
+            | grep -E -- '-claude-code-[0-9]|-TX-02$|-1password-cli-[0-9]|-rex-[0-9]' || true)
           if [ -n "$bad" ]; then
             echo "::error::licence-restricted path in the verified closure:"
             echo "$bad"

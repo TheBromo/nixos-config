@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"sync"
+	"time"
 
 	"github.com/thebromo/nixos-config/scratch/internal/run"
 )
@@ -66,9 +67,36 @@ func (t *Tokens) Token(ctx context.Context) (string, error) {
 type api struct {
 	http   *http.Client
 	tokens *Tokens
+	// quotaProject is billed for the requests (X-Goog-User-Project). Without
+	// it they count against gcloud's shared OAuth client, whose quota other
+	// gcloud users exhaust.
+	quotaProject string
+	// sleep waits between retries.
+	sleep func(ctx context.Context, d time.Duration) error
 }
 
+// attempts of a request answered 429 or 5xx, with doubling waits.
+const (
+	attempts     = 5
+	firstBackoff = 2 * time.Second
+)
+
 func (a api) do(ctx context.Context, method, rawURL string, body, out any) error {
+	backoff := firstBackoff
+	for i := 1; ; i++ {
+		err := a.once(ctx, method, rawURL, body, out)
+		var apiErr *APIError
+		if i == attempts || !errors.As(err, &apiErr) || (apiErr.Status != http.StatusTooManyRequests && apiErr.Status < 500) {
+			return err
+		}
+		if err := a.sleep(ctx, backoff); err != nil {
+			return err
+		}
+		backoff *= 2
+	}
+}
+
+func (a api) once(ctx context.Context, method, rawURL string, body, out any) error {
 	token, err := a.tokens.Token(ctx)
 	if err != nil {
 		return err
@@ -86,6 +114,9 @@ func (a api) do(ctx context.Context, method, rawURL string, body, out any) error
 		return fmt.Errorf("building request: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
+	if a.quotaProject != "" {
+		req.Header.Set("X-Goog-User-Project", a.quotaProject)
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
