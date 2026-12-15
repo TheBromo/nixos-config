@@ -55,6 +55,9 @@
 
       programs.home-manager.enable = true;
 
+      # `scratch auth` reads the GitHub token it hands to VMs from 1Password.
+      programs.zsh.sessionVariables.SCRATCH_GITHUB_TOKEN_COMMAND = "op read op://Personal/scratch-github/credential";
+
       worktrees.directory = lib.mkDefault "/Volumes/Development/Worktrees";
 
       # Use the installer-managed Determinate client for this user's profiles.

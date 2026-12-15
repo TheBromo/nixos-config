@@ -173,22 +173,31 @@ Use a fine-grained personal access token for this, not your own `gh` login:
 anything on the VM, including the agents, can use it. In GitHub → Settings →
 Developer settings → Fine-grained tokens, limit it to the repositories you
 work on in VMs, give it an expiry, and grant only what you need (for example
-Contents and Pull requests read/write, Metadata read). Then store it once in
-the login keychain; the command prompts for the token, so it never appears in
-your shell history or the process list:
+Contents and Pull requests read/write, Metadata read).
+
+On `manuel-darwin` the token comes from 1Password:
+`SCRATCH_GITHUB_TOKEN_COMMAND` is set in zsh to
+`op read op://Personal/scratch-github/credential`. Save the token as the
+credential of an API Credential item `scratch-github` in the `Personal` vault,
+and turn on 1Password → Settings → Developer → "Integrate with 1Password CLI".
+Each `scratch auth` then asks for Touch ID:
 
 ```sh
-security add-generic-password -U -s scratch-github -a github.com -w
+op read op://Personal/scratch-github/credential >/dev/null && echo ok
 scratch auth experiment
 ```
 
-The keychain item's account is the GitHub host; `--hostname` picks another
-(for example `scratch auth experiment --hostname github.zhaw.ch` with an item
-whose account is `github.zhaw.ch`; git's credential helper covers only
-github.com, so there only `gh` uses it). To read the token from elsewhere, set
-`SCRATCH_GITHUB_TOKEN_COMMAND` to a command that prints it, such as
-`op read op://Private/scratch-github/token`; `SCRATCH_GITHUB_HOST` is set for
-it.
+Any command that prints the token works in `SCRATCH_GITHUB_TOKEN_COMMAND`;
+`SCRATCH_GITHUB_HOST` is set for it. Without the variable, `auth` reads the
+login keychain item `scratch-github` whose account is the GitHub host, stored
+with `security add-generic-password -U -s scratch-github -a github.com -w`
+(it prompts for the token, so it never appears in shell history or the
+process list).
+
+`--hostname` picks another GitHub host, for example `scratch auth experiment
+--hostname github.zhaw.ch`; point the command at that host's token, e.g.
+`op read "op://Personal/scratch-$SCRATCH_GITHUB_HOST/credential"`. git's
+credential helper covers only github.com, so there only `gh` uses it.
 
 The token travels only on stdin over the SSH alias: never in an argument, the
 environment, the operation log, instance metadata, OpenTofu state or a source
@@ -227,8 +236,9 @@ to the live VM status.
 | `scratch-NAME` missing from the Rex app | The app ignores hosts added from the command line. Add it with Add Remote Host… → `ssh://scratch-NAME`. |
 | The Rex app cannot reach the host, CLI can | The app starts ssh without the login PATH. The alias sets PATH for its ProxyCommand itself; run `scratch up NAME` to rewrite an alias from an older scratch. Check with `env -i HOME=$HOME ssh scratch-NAME true`. |
 | Inside the VM: `rex -S scratch-NAME ...` fails with `lookup scratch-NAME ... server misbehaving` | `scratch-NAME` is a Rex host on the Mac, unknown on the VM. Inside the VM use `rex new` / `rex ls` without `-S`. |
-| `no GitHub token stored for github.com` | Store one: `security add-generic-password -U -s scratch-github -a github.com -w`, or set `SCRATCH_GITHUB_TOKEN_COMMAND`. |
-| `scratch auth` fails with `HTTP 401: Bad credentials` | The token is expired, revoked or mistyped; replace the keychain item (`-U` updates it). |
+| `scratch auth`: `reading the GitHub token` | `op read` failed. Check that the item `scratch-github` exists in `Personal` and the 1Password CLI integration is on; `op whoami` should show the account. A new shell is needed after `make darwin` to get the variable. |
+| `no GitHub token stored for github.com` | `SCRATCH_GITHUB_TOKEN_COMMAND` is unset, so the keychain was tried. Open a new shell, or store the token in the keychain. |
+| `scratch auth` fails with `HTTP 401: Bad credentials` | The token is expired, revoked or mistyped; replace it in 1Password (or the keychain item). |
 | `rex is not on PATH` | Install the Rex app, which provides the `rex` command. |
 
 To look inside a guest: `ssh scratch-NAME`, then `journalctl --user -u rex`,
