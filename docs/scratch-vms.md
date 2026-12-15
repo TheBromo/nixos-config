@@ -42,13 +42,20 @@ also available as `nix run .#scratch`.
      `/etc/nix/nix.custom.conf` (the same caches as `make nix-conf`);
    - `linger`: `loginctl enable-linger` for the account, so its systemd user
      manager, and the Rex server in it, runs without a login and from boot;
+   - `docker`: builds `docker` from the snapshot's nixpkgs into the root
+     profile `/nix/var/nix/profiles/scratch-docker`, runs its `dockerd` as the
+     system service `docker.service` (socket `/var/run/docker.sock`, group
+     `docker`) and adds the account to the `docker` group;
    - `activate`: builds `self.lib.scratchHome` for the guest account and
      activates it; Ubuntu's skeleton dotfiles are kept as `*.pre-scratch`;
    - `shell`: makes the profile's zsh the login shell (metadata accounts);
-   - `verify`: checks the toolchain as a noninteractive SSH command sees it
-     and writes `~/.local/state/scratch/ready` with the snapshot ID.
+   - `verify`: checks the toolchain as a noninteractive SSH command sees it,
+     including that the Docker daemon answers without sudo, and writes
+     `~/.local/state/scratch/ready` with the snapshot ID.
 
-7. Registers the Rex host `scratch-NAME` with the endpoint
+7. Sets up the workspace (see [Workspace](#workspace)): hands over the GitHub
+   token once, if one is configured, then clones the profile's repositories.
+8. Registers the Rex host `scratch-NAME` with the endpoint
    `ssh://scratch-NAME` and proves it works: a command started through Rex on
    the VM writes a random nonce, which is read back over SSH. (`rex hosts
    check` alone is not enough; it succeeds for unreachable hosts.) Only then is
@@ -59,6 +66,37 @@ The guest's Rex comes from the official flake (`inputs.rex`, pinned in
 `services.rex` runs the personal server as the systemd user service `rex`.
 Sessions survive client disconnects; after a guest reboot the service starts
 again on its own. Rex uses SSH as its only transport; no Rex port is exposed.
+
+### Workspace
+
+`up` hands the VM a GitHub token the first time it runs with one configured
+(see [GitHub token](#github-token)); later runs don't ask for it again. Then it
+clones the repositories listed in `modules/hosts/scratch/configuration.nix`
+(`repos`) that are not on the VM yet:
+
+| Path | Repository |
+| --- | --- |
+| `~/Development/chipmind` | `https://github.com/chipmind/chipmind` |
+| `~/Development/nixos-config` | `https://github.com/thebromo/nixos-config.git` |
+
+The Neovim config is cloned to `~/.config/nvim` by `homeModules.nvimConfig`
+during activation. An existing path is never touched, so work on the VM is
+safe across `up --update`. A failed clone (for example a private repository
+without a token) does not stop `up`; the next `up`, or `scratch auth`, tries
+again. Clones use HTTPS through `gh`, so they need the token for private
+repositories.
+
+Docker is the root daemon from the repository's pinned nixpkgs, with the CLI,
+buildx and compose in the profile. Chipmind mounts `/var/run/docker.sock` into
+its containers and starts privileged ones, which rootless Docker could not do
+(and Ubuntu's AppArmor blocks the user namespaces it needs for binaries in
+the Nix store). Membership in `docker` is root-equivalent on the VM, like the
+account's passwordless sudo already is.
+
+Ctrl+F in zsh opens `wsswitch`, the project picker: it lists `~/Development`
+and the worktrees, and opens or selects a Rex session for the choice on the
+VM's own server. Selecting it in the Rex app needs Remote Control on in the
+app, as on the Mac.
 
 ### Rex registration
 
@@ -165,9 +203,11 @@ has expired, `up` fails before creating anything; run `gcloud auth login`.
 
 ### GitHub token
 
-`scratch auth NAME` logs `gh` on the VM in to GitHub. Home Manager already
-makes `gh` the git credential helper for github.com, so `git` over HTTPS uses
-the same token. Nothing reaches the VM until you run it.
+`up` hands the token over once; `scratch auth NAME` hands over a fresh one
+(after rotating it) and retries failed clones. Either way `gh` on the VM is
+logged in to GitHub. Home Manager already makes `gh` the git credential helper
+for github.com, so `git` over HTTPS uses the same token. Without a configured
+token nothing is handed over.
 
 Use a fine-grained personal access token for this, not your own `gh` login:
 anything on the VM, including the agents, can use it. In GitHub → Settings →
@@ -259,6 +299,7 @@ committed tree:
 | Rex registration and probe | ~3 s |
 | **`scratch up`, cold, total** | **4m20s and 4m52s** |
 | `scratch up` of a ready VM (reconcile, Rex probe) | ~8 s |
+| `scratch up --update` adding the Docker step and clones to a ready VM | 1m13s |
 | `scratch down` (instance deletion dominates) | ~63 s |
 
 The source snapshot is about 150 KB. The first `nvim` start on a new VM installs
@@ -286,8 +327,8 @@ downloads) are free; outbound traffic is negligible for terminal use.
 - State is local: other machines cannot manage or connect to a VM (see Local
   state). A GCS backend and `scratch attach` would lift this.
 - There is no automatic expiry; a forgotten VM costs money until `down`.
-- Agents are installed but not logged in. The only credential scratch can
-  hand over is a GitHub token, on request (`scratch auth`).
+- Agents are installed but not logged in. The only credential scratch hands
+  over is the GitHub token you configure.
 - Ubuntu plus Nix is installed on every launch; a baked NixOS image would cut
   the bootstrap time.
 - In OS Login mode (not enforced in `chipmind-staging` today, so untested

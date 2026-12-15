@@ -45,7 +45,7 @@ func (s *Service) workspace(ctx context.Context, inst *state.Instance) error {
 	if !inst.StepDone(stepGitHub) {
 		err := s.loginGitHub(ctx, inst, GitHubHost)
 		if errors.Is(err, ErrNoToken) {
-			s.say("note: no GitHub token configured, so private repositories cannot be cloned; set one up and run `scratch auth %s`", inst.Name)
+			s.say("note: no GitHub token configured on this machine; private repositories clone only if the VM already has one (`scratch auth %s`)", inst.Name)
 		} else if err != nil {
 			return err
 		}
