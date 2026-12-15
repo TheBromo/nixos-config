@@ -27,8 +27,10 @@ import (
 
 	"github.com/thebromo/nixos-config/scratch/internal/access"
 	"github.com/thebromo/nixos-config/scratch/internal/gcp"
+	"github.com/thebromo/nixos-config/scratch/internal/guest"
 	"github.com/thebromo/nixos-config/scratch/internal/lifecycle"
 	"github.com/thebromo/nixos-config/scratch/internal/run"
+	"github.com/thebromo/nixos-config/scratch/internal/source"
 	"github.com/thebromo/nixos-config/scratch/internal/state"
 )
 
@@ -97,6 +99,8 @@ type environment struct {
 	store    state.Store
 	defaults lifecycle.Defaults
 	gcloud   string
+	// repo is the nixos-config checkout deployed to the guests.
+	repo string
 }
 
 func newEnvironment() (*environment, error) {
@@ -120,6 +124,7 @@ func newEnvironment() (*environment, error) {
 		return nil, err
 	}
 	return &environment{
+		repo:   findRepo(home),
 		home:   home,
 		store:  state.Store{Root: root},
 		gcloud: gcloud,
@@ -134,6 +139,21 @@ func newEnvironment() (*environment, error) {
 			User:         envOr("SCRATCH_USER", "manuel"),
 		},
 	}, nil
+}
+
+// findRepo is SCRATCH_REPO, the enclosing checkout, or the usual location.
+func findRepo(home string) string {
+	if repo := os.Getenv("SCRATCH_REPO"); repo != "" {
+		return repo
+	}
+	if dir, err := os.Getwd(); err == nil {
+		for ; dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+			if _, err := os.Stat(filepath.Join(dir, "modules", "hosts", "scratch", "default.nix")); err == nil {
+				return dir
+			}
+		}
+	}
+	return filepath.Join(home, "Development", "nixos-config")
 }
 
 func envOr(key, fallback string) string {
@@ -199,7 +219,13 @@ func (env *environment) open(name, op string) (*operation, error) {
 		// Not os.TempDir(): macOS paths there overflow the socket path limit.
 		ControlDir: filepath.Join("/tmp", "scratch-"+strconv.Itoa(os.Getuid())),
 	}
+	gitBin, err := exec.LookPath("git")
+	if err != nil {
+		return nil, err
+	}
 	svc := &lifecycle.Service{
+		Sources:        &source.Git{Runner: runner, Git: gitBin, Repo: env.repo, Warn: os.Stdout},
+		Guest:          &guest.SSH{Runner: runner, Access: acc},
 		Store:          env.store,
 		Cloud:          &gcp.Cloud{Runner: runner, Tokens: tokens, Gcloud: env.gcloud, Tofu: tofuPath},
 		Access:         acc,
@@ -245,6 +271,8 @@ func cmdUp(ctx context.Context, env *environment, args []string) error {
 	fs.StringVar(&opts.Spec.MachineType, "machine-type", "", "machine type (default "+env.defaults.MachineType+")")
 	fs.IntVar(&opts.Spec.DiskSizeGB, "disk-size", 0, "boot disk size in GB (default "+strconv.Itoa(env.defaults.DiskSizeGB)+")")
 	fs.BoolVar(&opts.Replace, "replace", false, "allow deleting and recreating an existing VM")
+	fs.BoolVar(&opts.Local, "local", false, "deploy the working tree including uncommitted changes")
+	fs.BoolVar(&opts.Update, "update", false, "redeploy the current repository revision to an existing VM")
 	fs.Usage = func() {
 		fmt.Fprintln(fs.Output(), "usage: scratch up NAME [flags]") //nolint:errcheck // usage output
 		fs.PrintDefaults()
@@ -264,6 +292,9 @@ func cmdUp(ctx context.Context, env *environment, args []string) error {
 		return failure(op, name, "up", err)
 	}
 	fmt.Printf("\n%s is %s after %s\n  ssh %s\n", name, inst.Phase, time.Since(start).Round(time.Second), inst.SSHAlias) //nolint:errcheck // result
+	if inst.Source != nil {
+		fmt.Printf("  source %s\n", inst.Source.ID()) //nolint:errcheck // result
+	}
 	return nil
 }
 

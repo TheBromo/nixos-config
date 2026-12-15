@@ -75,6 +75,9 @@ func (r Exec) Run(ctx context.Context, cmd Command) ([]byte, error) {
 	}
 	c.Stderr = io.MultiWriter(&stderr, log)
 	err := c.Run()
+	if ctxErr := ctx.Err(); ctxErr != nil && err != nil {
+		return stdout.Bytes(), fmt.Errorf("%s interrupted: %w", filepath.Base(cmd.Name), ctxErr)
+	}
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
 		return stdout.Bytes(), &ExitError{Command: strings.TrimSpace(filepath.Base(cmd.Name) + " " + firstArg(cmd.Args)), Code: exitErr.ExitCode(), Stderr: tail(stderr.String(), 6)}

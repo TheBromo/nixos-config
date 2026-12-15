@@ -156,9 +156,11 @@ func (c *fakeClock) Sleep(_ context.Context, d time.Duration) error {
 }
 
 type fixture struct {
-	svc    *Service
-	cloud  *fakeCloud
-	access *fakeAccess
+	svc     *Service
+	cloud   *fakeCloud
+	access  *fakeAccess
+	sources *fakeSources
+	guest   *fakeGuest
 }
 
 func newFixture(t *testing.T) fixture {
@@ -166,12 +168,16 @@ func newFixture(t *testing.T) fixture {
 	cloud := newFakeCloud()
 	acc := &fakeAccess{configured: map[string]bool{}, reachable: true}
 	gen := 0
+	sources := &fakeSources{head: "rev1"}
+	g := &fakeGuest{}
 	svc := &Service{
-		Store:  state.Store{Root: t.TempDir()},
-		Cloud:  cloud,
-		Access: acc,
-		Clock:  &fakeClock{now: time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)},
-		Out:    io.Discard,
+		Sources: sources,
+		Guest:   g,
+		Store:   state.Store{Root: t.TempDir()},
+		Cloud:   cloud,
+		Access:  acc,
+		Clock:   &fakeClock{now: time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)},
+		Out:     io.Discard,
 		Defaults: Defaults{
 			Project: "proj", Zone: "europe-west6-b", MachineType: "e2-standard-4",
 			DiskSizeGB: 80, DiskType: "pd-balanced", User: "manuel",
@@ -181,7 +187,7 @@ func newFixture(t *testing.T) fixture {
 		SSHTimeout:     time.Minute,
 		PollInterval:   5 * time.Second,
 	}
-	return fixture{svc: svc, cloud: cloud, access: acc}
+	return fixture{svc: svc, cloud: cloud, access: acc, sources: sources, guest: g}
 }
 
 func (f fixture) load(t *testing.T, name string) (state.Instance, bool) {
@@ -191,4 +197,37 @@ func (f fixture) load(t *testing.T, name string) (state.Instance, bool) {
 		t.Fatal(err)
 	}
 	return inst, ok
+}
+
+type fakeSources struct {
+	head     string
+	captures int
+}
+
+func (f *fakeSources) Capture(_ context.Context, dest string, local bool) (Snapshot, error) {
+	f.captures++
+	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
+		return Snapshot{}, err
+	}
+	if err := os.WriteFile(dest, []byte(f.head), 0o600); err != nil {
+		return Snapshot{}, err
+	}
+	return Snapshot{Source: state.Source{Revision: f.head, Dirty: local, Digest: "d-" + f.head}, Archive: dest}, nil
+}
+
+func (f *fakeSources) Head(context.Context) (string, error) { return f.head, nil }
+
+// fakeGuest records the steps it ran per VM and can fail one step once.
+type fakeGuest struct {
+	ran    []string
+	failAt Step
+}
+
+func (g *fakeGuest) Run(_ context.Context, inst state.Instance, step Step, snap Snapshot) error {
+	if step == g.failAt {
+		g.failAt = ""
+		return errors.New("interrupted")
+	}
+	g.ran = append(g.ran, inst.InstanceID+":"+step.key(snap.Source))
+	return nil
 }

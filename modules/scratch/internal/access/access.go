@@ -199,7 +199,7 @@ func (l *Local) Reachable(ctx context.Context, inst state.Instance) error {
 
 // Remove implements lifecycle.Access. It is idempotent.
 func (l *Local) Remove(ctx context.Context, inst *state.Instance) error {
-	l.closeMaster(ctx, *inst)
+	l.Disconnect(ctx, *inst)
 	if inst.Artifacts.OSLoginKey != "" {
 		if _, err := l.Runner.Run(ctx, run.Command{Name: l.Gcloud, Args: []string{
 			"compute", "os-login", "ssh-keys", "remove", "--project", inst.Spec.Project, "--key", inst.Artifacts.OSLoginKey,
@@ -227,8 +227,10 @@ func (l *Local) Remove(ctx context.Context, inst *state.Instance) error {
 	return nil
 }
 
-// closeMaster ends a lingering control connection; failures are harmless.
-func (l *Local) closeMaster(ctx context.Context, inst state.Instance) {
+// Disconnect ends the shared control connection, so the next command logs in
+// afresh (the server reads the account, including its shell, per connection).
+// Failures are harmless: there may be no connection.
+func (l *Local) Disconnect(ctx context.Context, inst state.Instance) {
 	if _, err := os.Stat(l.fragmentPath(inst.Name)); err != nil {
 		return
 	}

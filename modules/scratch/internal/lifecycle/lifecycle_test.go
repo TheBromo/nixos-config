@@ -3,6 +3,7 @@ package lifecycle
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/thebromo/nixos-config/scratch/internal/state"
@@ -17,7 +18,7 @@ func TestUpCreatesAndRepeatedUpReusesTheVM(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first.Phase != state.PhaseReachable || first.InstanceID == "" {
+	if first.Phase != state.PhaseBootstrapped || first.InstanceID == "" {
 		t.Fatalf("after up: phase %s id %q", first.Phase, first.InstanceID)
 	}
 	if first.Account != (state.Account{Mode: state.AccountMetadata, User: "manuel", Home: "/home/manuel"}) {
@@ -82,8 +83,12 @@ func TestUpRecreatesAnExternallyDeletedVM(t *testing.T) {
 	if second.InstanceID == first.InstanceID || second.Generation == first.Generation {
 		t.Fatalf("expected a new VM and generation, got id %s gen %s", second.InstanceID, second.Generation)
 	}
-	if second.Phase != state.PhaseReachable {
+	if second.Phase != state.PhaseBootstrapped {
 		t.Fatalf("phase %s", second.Phase)
+	}
+	// The new VM is bootstrapped from scratch, not assumed configured.
+	if got := countPrefix(f.guest.ran, second.InstanceID+":"); got != len(Steps) {
+		t.Fatalf("new VM ran %d steps, want %d: %v", got, len(Steps), f.guest.ran)
 	}
 }
 
@@ -236,6 +241,87 @@ func TestLabelValue(t *testing.T) {
 	} {
 		if got := labelValue(in); got != want {
 			t.Errorf("labelValue(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func countPrefix(items []string, prefix string) int {
+	n := 0
+	for _, s := range items {
+		if strings.HasPrefix(s, prefix) {
+			n++
+		}
+	}
+	return n
+}
+
+func TestInterruptedBootstrapResumesOnTheSameVM(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := context.Background()
+	f.guest.failAt = StepActivate
+	if _, err := f.svc.Up(ctx, "exp", UpOptions{}); err == nil {
+		t.Fatal("expected the interrupted bootstrap to fail")
+	}
+	first, _ := f.load(t, "exp")
+	if first.Phase != state.PhaseReachable || !first.StepDone(string(StepNix)) || first.StepDone(StepActivate.key(*first.Source)) {
+		t.Fatalf("after interruption: phase %s steps %v", first.Phase, first.Bootstrap)
+	}
+	// Meanwhile the repository moves on; the resumed bootstrap keeps the
+	// captured source instead of mixing revisions.
+	f.sources.head = "rev2"
+	inst, err := f.svc.Up(ctx, "exp", UpOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inst.InstanceID != first.InstanceID || inst.Source.Revision != "rev1" || f.sources.captures != 1 {
+		t.Fatalf("resume: id %s source %+v captures %d", inst.InstanceID, inst.Source, f.sources.captures)
+	}
+	for _, step := range Steps {
+		if n := countPrefix(f.guest.ran, inst.InstanceID+":"+step.key(*inst.Source)); n != 1 {
+			t.Errorf("step %s ran %d times", step, n)
+		}
+	}
+	// Destroying after the failure and resume works as usual.
+	if _, err := f.svc.Down(ctx, "exp"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBootstrappedVMIsOnlyRedeployedWithUpdate(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := context.Background()
+	if _, err := f.svc.Up(ctx, "exp", UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	ran := len(f.guest.ran)
+	f.sources.head = "rev2"
+	inst, err := f.svc.Up(ctx, "exp", UpOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.guest.ran) != ran || inst.Source.Revision != "rev1" {
+		t.Fatalf("plain up redeployed: %v", f.guest.ran[ran:])
+	}
+	inst, err = f.svc.Up(ctx, "exp", UpOptions{Update: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inst.Source.Revision != "rev2" {
+		t.Fatalf("update kept %s", inst.Source.Revision)
+	}
+	var steps []string
+	for _, r := range f.guest.ran[ran:] {
+		steps = append(steps, strings.TrimPrefix(r, inst.InstanceID+":"))
+	}
+	for _, step := range Steps {
+		want := 0
+		if step.perSource() {
+			want = 1
+		}
+		if n := countPrefix(steps, step.key(*inst.Source)); n != want {
+			t.Errorf("update ran %s %d times, want %d (%v)", step, n, want, steps)
 		}
 	}
 }

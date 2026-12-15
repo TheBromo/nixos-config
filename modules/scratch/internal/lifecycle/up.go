@@ -18,6 +18,10 @@ type UpOptions struct {
 	Spec state.Spec
 	// Replace allows OpenTofu to delete and recreate an existing VM.
 	Replace bool
+	// Local deploys the working tree including uncommitted changes.
+	Local bool
+	// Update redeploys the current source to a bootstrapped VM.
+	Update bool
 }
 
 // Up creates the instance or resumes it from its recorded phase.
@@ -62,6 +66,9 @@ func (s *Service) Up(ctx context.Context, name string, opts UpOptions) (state.In
 		return inst, s.fail(&inst, err)
 	}
 	if err := s.connect(ctx, &inst); err != nil {
+		return inst, s.fail(&inst, err)
+	}
+	if err := s.bootstrap(ctx, &inst, opts); err != nil {
 		return inst, s.fail(&inst, err)
 	}
 	return inst, nil
@@ -186,10 +193,16 @@ func (s *Service) provision(ctx context.Context, inst *state.Instance, policy Po
 	}
 	inst.InstanceID = applied.InstanceID
 	inst.BootDisk = applied.BootDisk
-	if reached(*inst, state.PhaseProvisioned) {
+	return s.advanceTo(inst, state.PhaseProvisioned, "instance "+applied.InstanceID)
+}
+
+// advanceTo moves forward to phase unless the instance is already there or
+// further along.
+func (s *Service) advanceTo(inst *state.Instance, phase state.Phase, note string) error {
+	if reached(*inst, phase) {
 		return s.save(inst)
 	}
-	return s.advance(inst, state.PhaseProvisioned, "instance "+applied.InstanceID)
+	return s.advance(inst, phase, note)
 }
 
 // resetForNewVM forgets everything that belonged to a VM that is gone.
@@ -219,10 +232,7 @@ func (s *Service) connect(ctx context.Context, inst *state.Instance) error {
 		lastErr := s.Access.Reachable(ctx, *inst)
 		return fmt.Errorf("SSH to %s: %w", inst.SSHAlias, errors.Join(err, lastErr))
 	}
-	if reached(*inst, state.PhaseReachable) {
-		return s.save(inst)
-	}
-	return s.advance(inst, state.PhaseReachable, "ssh ok")
+	return s.advanceTo(inst, state.PhaseReachable, "ssh ok")
 }
 
 func (s *Service) waitHostKeys(ctx context.Context, inst state.Instance) ([]string, error) {

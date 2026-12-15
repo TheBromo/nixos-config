@@ -30,6 +30,40 @@ also available as `nix run .#scratch`.
 5. Pins the SSH host keys published by the guest agent (read from the Compute
    API, not trusted on first use), writes `~/.ssh/scratch/NAME.conf` and waits
    for SSH.
+6. Bootstraps the guest over SSH, one recorded step at a time:
+   - `nix`: the pinned multi-user Nix release (checksum-verified), with flakes
+     enabled and `!include nix.custom.conf`;
+   - `source`: uploads the source snapshot to
+     `~/.local/share/scratch/source/ID`;
+   - `caches`: installs the snapshot's `nixCustomConf` root-owned as
+     `/etc/nix/nix.custom.conf` (the same caches as `make nix-conf`);
+   - `activate`: builds `self.lib.scratchHome` for the guest account and
+     activates it; Ubuntu's skeleton dotfiles are kept as `*.pre-scratch`;
+   - `shell`: makes the profile's zsh the login shell (metadata accounts);
+   - `verify`: checks the toolchain as a noninteractive SSH command sees it
+     and writes `~/.local/state/scratch/ready` with the snapshot ID.
+
+### Source snapshots
+
+By default `up` deploys the committed `HEAD` of the repository (`git archive`,
+so exactly that commit and its `flake.lock`), and says so if there are
+uncommitted changes. `--local` deploys the working tree instead: tracked and
+untracked-but-not-ignored files, at most 64 MiB, symlinks leaving the
+repository (`./result`) skipped. `secrets/` and the git-crypt key are excluded
+in both modes; the scratch profile never needs them. The snapshot ID is the
+commit, plus a content digest for `--local`.
+
+The repository is `$SCRATCH_REPO`, else the checkout containing the current
+directory, else `~/Development/nixos-config`.
+
+A bootstrapped VM keeps its snapshot: a later `up` only notes that the
+repository has moved on. `up --update` deploys the current snapshot and reruns
+the snapshot-specific steps (source, caches, activate, verify). An interrupted
+bootstrap resumes at the first unrecorded step with the snapshot it started
+with, even if the repository changed in between.
+
+No GitHub or agent credentials are needed: the flake inputs are public, and
+Claude/Codex are installed but not logged in.
 
 Running `up` again resumes from the recorded phase. It never creates a
 duplicate and never replaces an existing VM: settings are fixed at creation,
@@ -66,6 +100,7 @@ succeeds and does nothing. The shared network is never removed by `down`.
   NAME/tofu/              OpenTofu configuration, variables and state
   NAME/id_ed25519         the instance's own SSH identity
   NAME/known_hosts        host keys pinned from the Compute API
+  NAME/source.tar.gz      the snapshot being deployed
   _foundation/            the shared network, same structure
   locks/NAME.lock         one operation per name at a time
   logs/NAME-TIME-OP.log   full output of every command an operation ran
@@ -91,8 +126,8 @@ has expired, `up` fails before creating anything; run `gcloud auth login`.
 
 ## Validation
 
-`nix build .#scratch` runs the Go tests; `nix build .#checks.<system>.scratch-tofu`
-validates the OpenTofu configurations offline. Both run in CI. Tests that
+`nix build .#scratch` runs the Go tests; `nix build .#checks.<system>.scratch-static`
+validates the OpenTofu configurations offline and shellchecks the guest scripts. Both run in CI. Tests that
 create billable resources are never part of CI; run them by hand:
 
 ```sh

@@ -81,10 +81,10 @@ jobs:
       - name: tree-sitter-cli
         run: nix build .#packages.x86_64-linux.tree-sitter-cli --no-link --print-build-logs
       # Runs the scratch CLI's Go tests (checkPhase) and validates its OpenTofu
-      # configurations offline. No cloud access: the billable lifecycle checks
+      # configurations offline and shellchecks the guest scripts. No cloud access: the billable lifecycle checks
       # are opt-in, see docs/scratch-vms.md.
       - name: scratch CLI
-        run: nix build .#packages.x86_64-linux.scratch .#checks.x86_64-linux.scratch-tofu --no-link --print-build-logs
+        run: nix build .#packages.x86_64-linux.scratch .#checks.x86_64-linux.scratch-static --no-link --print-build-logs
       # claude-code has meta.license.redistributable = false, so it may only be
       # realised in a job that pushes nothing. This job has no cachix-action;
       # build.yml does. Do not move this step there.

@@ -27,5 +27,21 @@
       };
 
       programs.home-manager.enable = true;
+
+      # Ubuntu with multi-user Nix: puts the Nix profiles on PATH and
+      # XDG_DATA_DIRS through hm-session-vars.sh.
+      targets.genericLinux = {
+        enable = true;
+        # Headless: no Mesa drivers and no root setup script for them.
+        gpu.enable = false;
+      };
+
+      # Noninteractive SSH runs `bash -c` with only ~/.bashrc read, and Home
+      # Manager's .bashrc stops before its interactive part. bashrcExtra comes
+      # first, so commands get the profile even where the login shell cannot
+      # be changed to zsh (OS Login accounts).
+      programs.bash.bashrcExtra = lib.mkBefore ''
+        . "$HOME/.nix-profile/etc/profile.d/hm-session-vars.sh"
+      '';
     };
 }

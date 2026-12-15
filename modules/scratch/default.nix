@@ -26,6 +26,8 @@
           ];
         };
         vendorHash = null;
+        # internal/source tests run git against a temporary repository.
+        nativeCheckInputs = [ pkgs.git ];
         subPackages = [ "cmd/scratch" ];
         ldflags = [
           "-s"
@@ -38,13 +40,18 @@
         };
       };
 
-      # `tofu validate` of both configurations, offline in the sandbox.
-      checks.scratch-tofu =
-        pkgs.runCommand "scratch-tofu-validate"
+      # `tofu validate` of both configurations, offline in the sandbox, and
+      # shellcheck of the guest bootstrap scripts.
+      checks.scratch-static =
+        pkgs.runCommand "scratch-static"
           {
-            nativeBuildInputs = [ tofu ];
+            nativeBuildInputs = [
+              tofu
+              pkgs.shellcheck
+            ];
           }
           ''
+            shellcheck ${./internal/guest/scripts}/*.sh
             for config in foundation instance; do
               cp -r ${./tofu}/$config "$TMPDIR/$config"
               chmod -R u+w "$TMPDIR/$config"

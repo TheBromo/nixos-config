@@ -131,10 +131,29 @@ type Instance struct {
 
 // Source identifies the repository snapshot a VM was configured from.
 type Source struct {
-	// Revision is the commit, plus a content digest in local-change mode.
+	// Revision is the commit the snapshot is based on.
 	Revision string `json:"revision"`
-	Dirty    bool   `json:"dirty"`
-	Digest   string `json:"digest"`
+	// Dirty marks a local-change snapshot, which includes uncommitted files.
+	Dirty bool `json:"dirty"`
+	// Digest is the SHA-256 of the archive.
+	Digest string `json:"digest"`
+}
+
+// ID names the snapshot: the commit, or commit plus content digest when
+// dirty. It is also the source directory name on the guest.
+func (s Source) ID() string {
+	rev := s.Revision
+	if len(rev) > 12 {
+		rev = rev[:12]
+	}
+	if !s.Dirty {
+		return rev
+	}
+	digest := s.Digest
+	if len(digest) > 12 {
+		digest = digest[:12]
+	}
+	return rev + "-dirty-" + digest
 }
 
 // Advance moves the instance to phase and records why.

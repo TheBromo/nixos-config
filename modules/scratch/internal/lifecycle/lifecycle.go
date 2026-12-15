@@ -136,6 +136,8 @@ type Service struct {
 	Store    state.Store
 	Cloud    Cloud
 	Access   Access
+	Sources  Sources
+	Guest    Guest
 	Clock    Clock
 	Out      io.Writer
 	Defaults Defaults
