@@ -7,32 +7,70 @@ description: Edit repository-owned custom coding skills, even while working in a
 
 ## Find the source
 
-The source repository is `/Users/manuel/Development/nixos-config`. On another machine, try `$HOME/Development/nixos-config`. Verify that the chosen checkout contains `modules/home-manager/skills/default.nix` exporting `flake.lib.agentSkills`. If neither checkout exists, ask for its location.
+The source repository is usually at `$HOME/Development/nixos-config`. Confirm
+that the checkout contains `modules/home-manager/skills/default.nix` and that
+this file exports `flake.lib.agentSkills`. If you cannot find the repository, ask
+for its location.
 
-Skills live under `modules/home-manager/skills/local/<skill-name>/`. Edit this source even when the active working directory belongs to another project. Use absolute file paths and `git -C <repository>` or commands with an explicit working directory.
+Each skill lives in `modules/home-manager/skills/local/<skill-name>/`. Edit it
+there, even when your working directory belongs to another project. Use absolute
+file paths, and run Git commands with `git -C <repository>`.
 
-Installed copies under `~/.codex/skills`, `~/.claude/skills`, and the OpenCode configuration are deployment outputs. Editing those copies loses changes on the next Home Manager activation. Paths under `/nix/store` are immutable build outputs.
+Do not edit installed copies in `~/.codex/skills`, `~/.claude/skills`, or the
+OpenCode configuration. The next Home Manager activation overwrites them. Files
+under `/nix/store` are build outputs and cannot be changed.
 
-## Make the requested change
+## Make the change
 
-1. Read the source repository's applicable instructions and Git status, then the target skill and relevant supporting files. Preserve unrelated work in both the source repository and the active project. Match the requested skill by its directory and frontmatter; create a new skill only when requested.
-2. Turn the requested pattern into a reusable rule with its applicability and meaningful constraints. Use the active project's code as context when needed, while keeping project-specific names, secrets, and incidental details out of reusable examples. Integrate with existing guidance and resolve duplication or contradictions within the requested scope.
-3. Put supporting examples and references inside the target skill directory. Honor requested filenames, such as `python/example.py`. Link them from `SKILL.md` with relative paths and explain when to read them. Keep the rule in the skill and the detailed demonstration in the example. Make runnable examples self-contained where practical and state any required dependencies.
-4. For a new skill, add `<skill-name>/SKILL.md` with matching lowercase, hyphenated `name` and a concise `description` that states when it applies. The package copies the entire `skills/` directory, including supporting files; adding a skill needs no Nix wiring.
+1. **Read before editing.** Check the source repository's instructions and Git
+   status, then read the target skill and its supporting files. Preserve
+   unrelated work in both the source repository and the active project. Find the
+   skill by its directory name and frontmatter. Create a new skill only when the
+   user asks for one.
+2. **Write a reusable rule.** Say when the rule applies and what limits it has.
+   Use the active project's code for context, but leave out its names, secrets,
+   and incidental details. Fit the rule into the existing guidance and resolve
+   any duplication or contradiction it creates.
+3. **Add supporting files where they help.** Keep examples and references in the
+   skill's directory, and use the filename the user requested. Link to them from
+   `SKILL.md` with relative paths and say when to read them. Keep the rule in
+   `SKILL.md` and the detailed demonstration in the example. Make runnable
+   examples self-contained where practical, and list their dependencies.
+4. **Set up the frontmatter of a new skill.** Create `<skill-name>/SKILL.md`. Its
+   `name` must match the directory and use lowercase words separated by hyphens.
+   Its `description` should briefly say when to use the skill. The package
+   includes everything under `local/`, so no Nix changes are needed.
 
-For example, “add this pattern to the Python skill, add example.py, and mention it in the skill” means updating these source files:
+For example, suppose the user asks you to "add this pattern to the Python skill,
+add example.py, and mention it in the skill." Update these files:
 
 ```text
 modules/home-manager/skills/local/python/SKILL.md
 modules/home-manager/skills/local/python/example.py
 ```
 
-Add a contextual link such as `See [example.py](example.py) when implementing <pattern>.` under the relevant rule.
+Then add a link under the relevant rule, such as
+`See [example.py](example.py) when implementing <pattern>.`
 
 ## Validate and report
 
-Check frontmatter, relative links, and the scoped diff. Validate changed examples with the target language's skill and applicable tooling; run examples only when their effects are appropriate. Report unavailable checks explicitly.
+Check the frontmatter, relative links, and diff, and run `git diff --check` in
+the source repository. Check changed examples with the matching language skill and
+its tools. Run an example only when its side effects are acceptable.
 
-Run `git diff --check` from the source repository. For a packaging check, new files must be Git-tracked before flake evaluation: stage only the newly added skill files, preserving unrelated index entries, then build `flake.lib.customCodingSkills` with the host's pinned package set. Check that the output contains the changed skill and its supporting files. Source-only edits do not require a full Home Manager build.
+To check the packaging, build the skills with the nixpkgs version pinned by the
+flake. `agentSkills` is a function, so pass it a package set:
 
-Report the source paths changed, validation performed, and that installed copies refresh on the next Home Manager activation. Commit, push, or activate only when requested; editing a skill alone does not request those actions.
+```bash
+nix build --impure --no-link --print-out-paths --expr '
+  let flake = builtins.getFlake "git+file://<repository>";
+  in flake.lib.agentSkills flake.inputs.nixpkgs.legacyPackages.${builtins.currentSystem}'
+```
+
+Nix flakes ignore untracked files, so stage new skill files first. Stage only those
+files and leave the rest of the index alone. Confirm that the output contains the
+changed skill and its supporting files. You do not need a full Home Manager build.
+
+Report the changed files, the checks you ran, and any checks you could not run.
+Mention that installed copies update on the next Home Manager activation. Commit,
+push, or activate only when the user asks.

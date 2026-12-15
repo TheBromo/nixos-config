@@ -1,27 +1,27 @@
 ---
 name: readability-loop
-description: Use when the user says "readability loop", or asks to make changed code easier for humans to read through a reviewer loop.
+description: Make changed code easier for people to read, using GPT Sol as a reviewer over several rounds. Use when the user says "readability loop", or asks to make changed code easier for humans to read through a reviewer loop.
 ---
 
-# readability-loop
+# Readability loop
 
-Sol reviews the change for human readability in a loop. You refactor
-without changing behavior. The goal is to minimize what a new maintainer
-must hold in their head, not to reduce lines or add helpers.
+GPT Sol reviews a change for readability. You refactor the code without changing
+its behavior, then Sol reviews it again. The goal is to reduce how much a new
+maintainer has to remember while reading, not to write fewer lines or add helpers.
 
-Make the smallest refactors that matter. Avoid scope creep, and push back
-when a finding is not worth it.
+Make the smallest refactors that help. Stay within the change, and push back when
+a finding is not worth fixing.
 
 ## Example
 
-Hard to read: compact but opaque.
+This version is short but hides its intent:
 
 ```python
 def calc(u):
     return sum(x["p"] * x["q"] * (0.9 if x["p"] > 100 else 1) for x in u if x["q"] > 0)
 ```
 
-Easy to read: the intent is explicit.
+This version makes the rules explicit:
 
 ```python
 BULK_DISCOUNT_THRESHOLD = 100
@@ -40,99 +40,124 @@ def calculate_order_total(items):
     return total
 ```
 
-The second version is longer, but the business rules and conditions are
-easy to inspect. Aim for this kind of change.
+The second version is longer, but the business rules are easy to find and check.
+Aim for this kind of change.
 
 ## Budget
 
-- Default: 3 rounds. Round 1 is full. Later rounds check only changed code
-  and open findings.
-- Stop early if a round returns only nits.
-- Use one reviewer only. Sol must not start subagents.
-- Keep a ledger: id, severity, outcome, and usage if returned. Never guess.
+- Run at most 3 rounds. The first round covers the whole change. Later rounds
+  cover only changed code and open findings.
+- Stop early when a round returns only `nit` findings.
+- Use one reviewer, and keep a ledger as described under "Budget" in
+  [sol-loop](../sol-loop/SKILL.md).
 
-## 1. Scope
+## 1. Define the scope
 
-Follow `sol-loop` §1: run `git status --short`, do not stash or discard,
-find the base with `git merge-base`, and use one diff command for all
-rounds. Review only changed code. State the intent and what is out of scope
-in 1-2 sentences. Run checks (tests, types, lint, format) and record the
-results. Note any pre-failing check in the brief.
+Follow "Define the scope" in [sol-loop](../sol-loop/SKILL.md) to find the base
+commit, protect unrelated work, and choose one diff command for all rounds. Review
+only changed code. Unlike in sol-loop, do not fix bugs you find. Report them to the
+user, because this loop must not change behavior.
 
-If the repo already has a metrics tool (`ruff`, `eslint`, `lizard`), run it.
-Treat these as flags, not rules: cognitive complexity above 15, functions
-above 50 lines, nesting deeper than 3, more than 5 parameters.
+Describe the intent and what is out of scope in one or two sentences. Run the
+tests, type checks, linter, and formatter, and record the results. Tell the
+reviewer about any check that already failed.
+
+If the repository already uses a tool that measures code, such as `ruff`,
+`eslint`, or `lizard`, run it. Take a closer look at functions with:
+
+- cognitive complexity above 15
+- more than 50 lines
+- more than 3 levels of nesting
+- more than 5 parameters
+
+These numbers are hints, not rules.
 
 ## 2. Start Sol
 
-Use the same route as `sol-loop` §2: always the API harness `codex_api`
-(Codex on Azure OpenAI), never the subscription `codex`. In T3, call
-`orchestrator_capabilities`, pick the latest Sol on the `codex_api` provider
-instance, and use `delegate_task` with `role: "review"` and `mode: "async"`,
-using a fresh `clientRequestId` each round. Outside T3, run
-`codex_api exec -s read-only -m <sol model> "<brief>"` and continue with
-`codex_api exec resume <id> "<prompt>"`. If no route reaches Sol through
-`codex_api`, report the blocker and do not substitute a model or harness. Do not edit scoped files while the review
-runs. Wait for the notice and do not poll.
+Follow "Start the reviewer" in [sol-loop](../sol-loop/SKILL.md), but use the brief
+below. Always use the latest GPT Sol through `codex_api`. If it is unavailable,
+tell the user instead of switching to another model or tool.
 
-Round 1 brief:
-
-```
+```text
 Review only. Do not edit, commit, push, comment on PRs, or start subagents.
-Repo: <abs path> Base: <sha> Intent: <intent> Out of scope: <scope> Checks: <results>
-See: git diff <base> [-- <paths>]; git status --short (read untracked files).
-Read the code as a developer seeing it for the first time. Read surrounding
-code and match repo conventions. Find comprehension barriers in changed code only:
-- names that hide intent, vague abbreviations, inconsistent domain terms
-- functions doing more than one job, dense one-liners, deep nesting (prefer guard clauses)
-- hidden state, side effects, implicit error handling
-- magic numbers; unnecessary abstractions, helpers, or layers
-- comments that repeat the code; missing "why" on non-obvious choices or invariants
-- tests that do not show expected behavior
-Every refactor must preserve behavior and public interfaces. Do not add
-length or abstraction without a clear gain. Skip cosmetic or taste-only items.
-Example of the target: `calc(u)` as one dense sum() becomes
-`calculate_order_total(items)` with named constants, a guard clause, and a plain loop.
-blocker = a reader will likely misread the behavior.
-should = a real mental cost that the fix clearly reduces.
-nit = everything else.
-Reply:
+
+Repository: <absolute path>
+Base: <sha>
+Intent: <intent>
+Out of scope: <scope>
+Checks: <results>
+
+Run `git diff <base> [-- <paths>]` and `git status --short`. Read untracked
+files and the surrounding code. Follow the repository's conventions.
+
+Read the code as a developer who has never seen it before. In changed code
+only, look for things that make it hard to understand:
+- names that hide intent, vague abbreviations, and inconsistent terms
+- functions with more than one job, dense one-line expressions, and deep
+  nesting that guard clauses could remove
+- hidden state, side effects, and error handling that is easy to miss
+- unexplained numbers and unnecessary abstractions, helpers, or layers
+- comments that repeat the code, and missing comments where a choice or
+  assumption is not obvious
+- tests that do not show the expected behavior
+
+Every refactor must preserve behavior and the public interfaces that exist at the
+base commit. Add length or abstraction only for a clear gain. Skip cosmetic suggestions and matters of taste.
+
+Example: replace a dense `calc(u)` with `calculate_order_total(items)`, using
+named constants, a guard clause, and a plain loop.
+
+Use these severities:
+- blocker: a reader will probably misunderstand the behavior.
+- should: the code is clearly hard to follow and the fix clearly helps.
+- nit: everything else.
+
+Reply in this format and keep finding IDs stable:
 VERDICT: APPROVE or CHANGES
-R1 [blocker|should|nit] <file>:<line> <barrier>. Why hard: <reason>. Fix: <simpler form> (stable ids)
-Finally, explain the data flow in 3 lines as a new maintainer would. If that
-is hard, say so and where.
+R1 [blocker|should|nit] <file>:<line> <problem>. Why hard: <reason>. Fix: <simpler form>
+
+Finally, explain the data flow in three lines, as a new maintainer would. If
+that is difficult, say where and why.
 ```
 
-## 3. Answer findings
+## 3. Respond to findings
 
-Judge each finding yourself. Taste, rare paths, or extra length without a
-gain count as nits.
+Judge each finding yourself. Matters of taste, rarely used paths, and changes that
+add length without a clear gain are nits.
 
-- Agree: make the smallest behavior-preserving refactor. Prefer a rename,
-  inline, guard clause, named constant, or deletion over a new helper or
-  class.
-- Disagree: explain why with evidence (file:line, a convention elsewhere).
-- Nit or out of scope: decline in one line and list it as a follow-up.
+- **Agree:** Make the smallest refactor that keeps the behavior. Prefer a better
+  name, inlining, a guard clause, a named constant, or a deletion over a new helper
+  or class.
+- **Disagree:** Explain why, with evidence such as a file and line or a convention
+  used elsewhere in the repository.
+- **Nit or out of scope:** Decline it in one line and list it as a follow-up.
 
-Re-run all checks after each round. If a check fails, the refactor changed
-behavior: revert or fix it before the next round. Watch
-`git diff --shortstat <base>`; the review must not bloat the diff.
+Run all checks again after each round. If a check that passed before now fails,
+assume the refactor changed behavior and fix or revert it before you continue. Use
+`git diff --shortstat <base>` to make sure the review is not inflating the diff.
 
-## 4. Next round
+## 4. Run the next round
 
-Start one only if budget remains and a blocker or should is open, or code
-changed since the last approval. Send the round 1 brief, the ledger
-(`fixed:` / `disagree:` / `declined:` with evidence), and the change since
-the last round. Tell Sol to check only open ids and changed code, and to
-mark each old id `resolved` or `still open: <reason>`.
+Start another round only if the budget allows it, and either a `blocker` or
+`should` finding is open or the code changed since the last approval.
 
-## 5. Stop
+Send it as described in "Run the next round" in [sol-loop](../sol-loop/SKILL.md),
+using the brief above.
 
-Done: Sol approves the current diff, no blocker or should is open, and checks
-pass. Stuck: an item stays disputed after two replies, or the budget runs
-out. Show both sides in 2-3 lines each and let the user decide. Running out
-of budget is not approval. Do not push unless the user asked.
+## 5. Finish
 
-Report: rounds, model, refactors made, declined findings with reasons, diff
-size before and after, check results, Sol's data-flow summary, and usage if
-exposed.
+The loop is complete when Sol approves the current diff, no `blocker` or `should`
+finding is open, and no check is worse than it was at the start.
+
+If a finding is still disputed after two replies, or the budget runs out,
+summarize both sides in two or three lines each and let the user decide. Running
+out of budget is not approval. Push only if the user asked you to.
+
+Report:
+
+- the number of rounds and the model
+- the refactors made, and the diff size before and after
+- declined findings, with reasons
+- check results, and any bugs you found
+- Sol's summary of the data flow
+- usage, if the tool reports it

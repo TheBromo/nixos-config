@@ -5,81 +5,123 @@ description: Watch a pull request for review comments and failing CI checks, and
 
 <!-- Source: https://github.com/t3dotgg/tstack/blob/main/skills/babysit-pr/SKILL.md, changed to react to review comments and failing checks only and never merge -->
 
-# Babysit PR
+# Babysit a PR
 
-Watch the PR for review comments from people and review bots and for failing
-CI checks, and fix the ones that are right. Do not wait for review bots to
-finish, and do not merge. The user merges.
+Watch a pull request for failing CI checks and for comments from people and
+review bots. Fix the problems that are real. The user decides when to merge, so
+never merge the PR, enable auto-merge, or close it.
 
-## Waiting
+## Watch the PR
 
-Handle the comments, unresolved threads, and failing checks already on the PR
-first. The watcher's first run records them as seen and reports only what comes
-after.
+First, handle the comments, unresolved threads, and failing checks that are
+already there. The watcher treats everything it finds on its first run as already
+seen and reports only what comes later.
 
-Never write your own watcher, polling loop, or `sleep` loop. Use one
-watcher per PR: `scripts/pr-wait` from this skill's directory (use its absolute
-path). Run it through `python3`: the skill install drops its executable bit.
+Then start `scripts/pr-wait` from this skill's directory, using its absolute
+path. Run it through `python3`, because installing the skill removes the script's
+executable bit.
 
 ```bash
 python3 <skill-dir>/scripts/pr-wait <pr> [--repo owner/name] --until any-change
 ```
 
-It prints one line per new event and exits after the first poll that has one.
-In Claude Code, run it with the Monitor tool (`timeout_ms: 3600000`), so each
-line wakes you. Without a monitor, run it as one long command.
+The script prints one line per new event and exits after the first poll that
+finds one. In Claude Code, run it with the Monitor tool and
+`timeout_ms: 3600000`, so that each line wakes you. In other tools, run it as one
+long command.
 
-Act only on new comments, reviews, threads, thread replies, and failed checks.
-Ignore the other events it reports, such as checks finishing green, a review
-bot finishing without comments, or the base branch moving. Then start it
-again, also after you push and after a resume. It remembers what it already
-reported, so nothing that arrived in between is lost. If it says another pid already watches the PR,
-do not start a second one.
+Use only this script to wait. Do not write your own polling or `sleep` loop. Run
+one watcher per PR. If the script says that another process already watches the
+PR, leave that process running and do not start a second one.
 
-When an event needs no action, start the watcher again and end your turn
-without a message. Never post or say "still waiting".
+When the watcher reports something:
 
-Stop when the PR merges or closes, or when the user tells you to.
+1. Act on new comments, reviews, threads, replies, and failed checks.
+2. Ignore everything else, such as passing checks, a review bot that finished
+   without comments, or new commits on the base branch. The exception is a merge
+   conflict, which you should report to the user.
+3. Start the watcher again. Do this after every event, after you push, and after
+   a resumed session. It remembers what it reported, so you will not miss events
+   that arrived in between.
 
-## GitHub rate limits
+If an event needs no action, restart the watcher and end your turn without a
+message. Do not post or report that you are still waiting.
 
-`gh pr view` and `gh pr checks` use GraphQL. When GraphQL is used up, the REST
-limit is separate and usually still has room. Use
-`gh api repos/<owner>/<repo>/pulls/<n>/comments` for review comments,
-`gh api repos/<owner>/<repo>/issues/<n>/comments` for top-level comments, and
-`gh api repos/<owner>/<repo>/commits/<sha>/check-runs` for checks.
+Stop when the PR is merged or closed, or when the user tells you to. Do not wait
+for review bots to finish.
 
-## Fixing failing checks
+## Fix failing checks
 
-Read the failed job's log (`gh run view <run-id> --log-failed`) and reproduce
-the failure locally when you can. Fix failures the PR caused, push, and start
-the watcher again.
+Read the log with `gh run view <run-id> --log-failed`, and reproduce the failure
+locally when you can. If the PR caused the failure, fix it and push.
 
-Tell repository failures from infrastructure flakes, such as runner timeouts,
-network errors, or a check that also fails on the base branch. Re-run a flake
-once with `gh run rerun <run-id> --failed`. If it fails again, or the failure
-is not caused by this PR, report it to the user instead of changing code.
+Some failures have nothing to do with the code, such as runner timeouts, network
+errors, or a check that also fails on the base branch. Rerun such a job once with
+`gh run rerun <run-id> --failed`. If it fails again, or if the PR did not cause
+the failure, tell the user instead of changing code.
 
-## Fixing comments
+## Respond to comments
 
-Verify every finding against the source before changing code. Fix real
-findings, push, and reply with what changed. When you dismiss a finding, reply
-with a written reason and resolve the thread. Use the `leaving-pr-comments`
-skill for every comment posted on the user's behalf.
+Check every finding against the source before you change anything.
 
-If the repo has `.macroscope/check-run-agents/*.md`, read those rules before you
-reply to a Macroscope finding. Its findings cite them.
+- **If the finding is right,** fix it, push, and reply with what changed. Leave the
+  thread open so that the reviewer can confirm the fix.
+- **If you dismiss the finding,** reply with the reason and resolve the thread.
 
-Keep the PR at the size the user's goal needs. Review loops tend to grow a
-PR one cheap-looking fix at a time. Fix real bugs in the intended case.
-Prove each fix before pushing, and commit a new test only if it clears the
-repo's testing bar (do not add a test by default for every review-round fix).
-Decline the rest with a written reason (citing the repo's testing bar when
-declining test asks), and list them as follow-ups: unneeded tests, guards for
-edge cases that do not matter, extra integration or compatibility, and small
-performance costs. Prefer the fix that deletes or narrows code.
+Resolving a thread requires its ID, which only the GraphQL API provides:
 
-## Merging
+```bash
+gh api graphql -F owner=<owner> -F repo=<repo> -F pr=<n> -f query='
+  query($owner: String!, $repo: String!, $pr: Int!) {
+    repository(owner: $owner, name: $repo) {
+      pullRequest(number: $pr) {
+        reviewThreads(last: 100) {
+          nodes { id isResolved comments(first: 1) { nodes { databaseId body } } }
+        }
+      }
+    }
+  }'
 
-Never merge the PR, enable auto-merge, or close it. When the open comments are
-handled, tell the user the PR is ready for them to merge.
+gh api graphql -f id=<thread-id> -f query='
+  mutation($id: ID!) {
+    resolveReviewThread(input: {threadId: $id}) { thread { isResolved } }
+  }'
+```
+
+Use the `leaving-pr-comments` skill for every comment you post for the user.
+
+Macroscope is a review bot whose findings cite rules stored in the repository. If
+`.macroscope/check-run-agents/*.md` exists, read those rules before you reply to
+one of its findings.
+
+### Keep the PR small
+
+Review feedback can make a PR grow one small fix at a time. Fix real bugs in the
+use case the PR is meant to support, and prefer fixes that remove or narrow code.
+Prove that each fix works before you push it. Add a permanent test only when it
+meets the repository's standard for tests, not for every fix.
+
+Decline other requests with a written reason, and list them as possible
+follow-ups. These often include:
+
+- tests the repository does not need, where you should cite its testing standard
+- guards for edge cases that do not matter
+- extra integrations or compatibility
+- minor performance improvements
+
+## Work around GitHub rate limits
+
+`gh pr view` and `gh pr checks` use GitHub's GraphQL API. If you reach its limit,
+use the REST API, which has a separate limit:
+
+| Information | Command |
+| --- | --- |
+| Review comments | `gh api repos/<owner>/<repo>/pulls/<n>/comments` |
+| Top-level comments | `gh api repos/<owner>/<repo>/issues/<n>/comments` |
+| Checks | `gh api repos/<owner>/<repo>/commits/<sha>/check-runs` |
+
+## Hand the PR back
+
+When you have handled all open comments and the failing checks you can fix, tell
+the user that the PR is ready for them to merge. Mention any check that still
+fails.

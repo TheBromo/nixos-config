@@ -3,41 +3,59 @@ name: chipmind-development
 description: Select developer workflows when working on the Chipmind repository, including backend, frontend, Chipgraph, and RTL Canvas investigations.
 ---
 
-# Chipmind developer skills
+# Chipmind development
 
-Use the active Chipmind checkout's docs and code as the source of truth. The root
-`skills/` and `subagents/` directories describe Chipmind's product agents, not the
-coding agent developing the application.
+Use this guide to choose the right skill and documentation for a task in the
+Chipmind repository. The code and documentation in the current checkout are the
+source of truth.
 
-| Task | Skill and repository context |
+The root `skills/` and `subagents/` directories belong to the agents inside the
+Chipmind product. They are not instructions for the coding agent working on the
+application.
+
+## Choose a workflow
+
+If a task matches several rows, combine them and read only the documents that apply.
+
+| Task | Skills | Read first |
+| --- | --- | --- |
+| Start, reuse, or stop an app instance | `chipmind-run` | The Makefile and `scripts/run_app.sh` |
+| Set up browser authentication or the Chrome debugger | `chipmind-chrome-setup`, in a dedicated subagent | `docs/auth.md` |
+| Diagnose a bug or inspect browser, console, or network behavior | `chipmind-debug` | Documentation for the affected area |
+| Write a failing reproduction and find its cause | `diagnosing-bugs` | Backend or frontend test guidance |
+| Change the Python backend, CLI, tools, or evaluations | `python` | `docs/backend-architecture.md` |
+| Change TypeScript or the frontend | `typescript` and `vercel-react-best-practices`, then `react-doctor` | Documentation for the affected area |
+| Investigate an Explorer search failure from an exported conversation | None | `.agents/skills/explorer-failure-to-eval/SKILL.md`, if present, and `evaluations/chipgraph_search/README.md` |
+| Investigate a Chipgraph query or builder | None | `docs/chipgraph.md`, `chipgraph-builder/README.md`, and `subagents/explorer.md` |
+| Investigate RTL Canvas or a diagram | None | `docs/rtl/rtl-canvas.md`, `docs/rtl/rtldrawoverview.md`, and `subagents/illustrator.md` |
+| Investigate authentication or request routing | `chipmind-debug` | `docs/auth.md` and the relevant router and service. For single sign-on (SSO), also `deployment/Caddyfile` and `deployment/edge-compose.yml` |
+| Design a difficult module boundary or test boundary | `codebase-design` | The code on both sides of the boundary |
+| Change terminology or an architecture decision record | `domain-modeling` | The existing glossary and decision records |
+| Review a branch | `code-review` | The requested diff |
+| Investigate security | `security-audit` | The code within the requested scope |
+
+## Delegate small tasks
+
+Give a subagent a small, well-defined task when it has the tools and access it
+needs. Tell it which checkout to use, what it receives as input, what is in scope,
+and when the task is done. Ask for a specific result:
+
+| Task | Result |
 | --- | --- |
-| Start, reuse, or stop an app instance | `chipmind-run`; inspect the checkout's Makefile and `scripts/run_app.sh` |
-| Browser authentication and Chrome debugger initialization | `chipmind-chrome-setup` via a dedicated subagent |
-| Diagnosis, browser reproduction, console/network evidence | `chipmind-debug` |
-| Build a failing reproduction and diagnose its cause | `diagnosing-bugs`; read relevant backend/frontend test guidance |
-| Python backend, CLI, tools, or evaluations | `python`; read `docs/backend-architecture.md` and the relevant app-server README |
-| TypeScript/frontend changes | `typescript`, `vercel-react-best-practices`; finish with `react-doctor` |
-| Explorer search failure from a conversation export | Read `.agents/skills/explorer-failure-to-eval/SKILL.md` if present and `evaluations/chipgraph_search/README.md` |
-| Chipgraph query or builder investigation | Read `docs/chipgraph.md`, `chipgraph-builder/README.md`, and `subagents/explorer.md` |
-| RTL Canvas/diagram investigation | Read `docs/rtl/rtl-canvas.md`, `docs/rtl/rtldrawoverview.md`, and `subagents/illustrator.md` |
-| Auth or request routing | `chipmind-debug`; read `docs/auth.md`, bootstrap routes, and the relevant router/service |
-| A difficult module boundary or test seam | `codebase-design`; use `domain-modeling` for terminology or ADR changes |
-| Requested branch review or security investigation | `code-review` or `review`; use `security-audit` for security work within its requested scope |
+| Extract data from a conversation export | Original search prompt, report, metadata, and event references |
+| Check a fact in the graph | Exact query, observed facts, design and commit, and any differences |
+| Trace a request | Path from route to service, with files, line numbers, and relevant tests |
+| Reproduce a problem | Command, redacted output, conclusion, and paths to saved files |
+| Start an instance | The result described in `chipmind-run` |
+| Authenticate a browser | The result described in `chipmind-chrome-setup` |
 
-Delegate bounded one-off work whenever the child has the needed tools and access:
+The main agent checks the evidence, chooses the fix, combines the changes, and
+verifies that the original bug is gone. Subagents complete their own tasks and do
+not delegate further.
 
-- Export extraction → original search prompt, report, metadata, event references.
-- Graph fact check → exact query, observed facts, design/commit, discrepancies.
-- Request trace → route-to-service path, file/line evidence, relevant tests.
-- Focused reproduction → command, redacted output, verdict, artifact paths.
-- Instance startup or browser authentication → the output contracts in `chipmind-run`
-  and `chipmind-chrome-setup`.
+Run independent, read-only investigations in parallel. Run tasks one at a time when
+they use the same browser or server, edit test cases, or regenerate task sets.
 
-Give each child the checkout, inputs, scope, and completion criterion. The parent
-checks evidence, chooses the fix, integrates changes, and verifies the original bug.
-Serialize shared browser/server mutations, case edits, and taskset regeneration;
-parallelize independent read-only investigations. Children finish their assigned tasks
-without recursive delegation. If delegation tools/access are unavailable, perform only
-non-credential tasks directly and state the limitation. For browser authentication,
-reuse an already authenticated context or report the setup blocker; keep token
-acquisition and session initialization inside the dedicated setup subagent.
+If you cannot delegate, do the work yourself and tell the user about the
+limitation. Browser authentication is the exception. Follow the stricter rules in
+`chipmind-chrome-setup`.

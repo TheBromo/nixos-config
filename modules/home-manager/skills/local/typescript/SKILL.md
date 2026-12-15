@@ -1,110 +1,105 @@
 ---
 name: typescript
-description: Write TypeScript in this style. Use when writing, refactoring, or reviewing TypeScript code.
+description: TypeScript style for building objects, organizing modules, and writing clear functions and traversals. Use when writing, refactoring, or reviewing TypeScript code.
 ---
 
 # TypeScript
 
-## Building objects
+## Build objects with optional fields
 
-Build an object with optional fields as a typed local, then assign each
-optional field in a plain `if`. The `if` names the condition and the field on
-one line:
+Create a typed local variable, then add each optional field with a plain `if`.
+This keeps each condition next to the field it controls.
 
-BAD
+Avoid:
 
-> ❌
-> ```ts
-> return {
->   ...node,
->   width,
->   height,
->   ...(node.children && { children: layoutChildren(node.children) }),
->   ...(node.ports && { ports: placePorts(node.ports, size) }),
-> };
-> ```
+```ts
+return {
+  ...node,
+  width,
+  height,
+  ...(node.children && { children: layoutChildren(node.children) }),
+  ...(node.ports && { ports: placePorts(node.ports, size) }),
+};
+```
 
-GOOD
+Prefer:
 
-> ✅
-> ```ts
-> const placed: Node = { ...node, width, height };
-> if (node.children) placed.children = layoutChildren(node.children);
-> if (node.ports) placed.ports = placePorts(node.ports, size);
-> return placed;
-> ```
+```ts
+const placed: Node = { ...node, width, height };
+if (node.children) placed.children = layoutChildren(node.children);
+if (node.ports) placed.ports = placePorts(node.ports, size);
+return placed;
+```
 
-Keep `{ ...source, key: value }` for copying an object with a few fields
-replaced. That spread is the clear form.
+Use `{ ...source, key: value }` when you copy an object and replace a few fields.
+A spread is the clearest form for that.
 
-When the input lacked a key, leave it absent rather than setting it to
-`undefined`. If that distinction is why the `if` exists, say so in a short
-comment.
+If the input has no value for a key, leave the key out instead of setting it to
+`undefined`. Add a short comment if the code depends on that difference.
 
-Assign to locals, never to parameters or their properties. Follow the
-repository's lint rules, such as `no-param-reassign`, instead of mutating
-inputs.
+Change local variables, not parameters or their properties. Follow the
+repository's lint rules, such as `no-param-reassign`.
 
-## Module layout
+## Organize modules
 
-When one file holds several distinct passes or concerns, such as placement and
-routing in a layout engine, split it into a subfolder named after the module.
+Split a file when it handles several separate concerns, such as placement and
+routing in a layout engine. Create a folder named after the original module:
 
-`index.ts` is the entry point. It holds the module's overview comment, shared
-constants, and the public export that wires the parts together.
+- `index.ts` is the entry point. It contains the module overview, shared
+  constants, and the public function that connects the parts. If nothing connects
+  them, it re-exports the public functions.
+- Each concern gets its own file, named after what it contains.
+- Shared types live next to the code that creates them. Import them with
+  `import type`.
 
-Give each concern its own file, named for what it holds. Export only what
-sibling files or the entry point use, and keep helpers private. Put shared
-types beside the code that builds them, and import them with `import type`.
+Export only what the entry point or neighboring files use. Update imports and
+tests to use the folder path, then delete the old file. Move the code without
+changing it, so that reviewers can see that behavior stays the same. If you also need
+to refactor the code, do that in a separate commit.
 
-Point importers and tests at the folder path and remove the old file. Move code
-unchanged, so the split stays a pure reorganization.
+## Keep functions easy to follow
 
-## Functions
+Avoid deep nesting. Move a nested loop, closure, or condition into a small named
+function with early returns. The main function should read like a list of steps.
 
-Keep nesting shallow. Lift a nested loop, closure or conditional into a small
-named function with early returns, so the top-level function reads as a list
-of steps.
+Create a function only when its name tells the reader more than its body does. If
+a wrapper only calls another function and returns a field, inline it.
 
-Give a function a name only when the name says more than its body. A wrapper
-that calls one function and returns a field is not worth a name; inline it at
-its call sites:
+Avoid:
 
-BAD
+```ts
+function build(root: FillTask): Container {
+  depthFirstPreOrder(root, fill);
+  return root.target;
+}
 
-> ❌
-> ```ts
-> function build(root: FillTask): Container {
->   depthFirstPreOrder(root, fill);
->   return root.target;
-> }
->
-> const copied = build({ source, target });
-> ```
+const copied = build({ source, target });
+```
 
-GOOD
+Prefer:
 
-> ✅
-> ```ts
-> const root: FillTask = { source, target };
-> depthFirstPreOrder(root, fill);
-> const copied = root.target;
-> ```
+```ts
+const root: FillTask = { source, target };
+depthFirstPreOrder(root, fill);
+const copied = root.target;
+```
 
-## Traversals
+## Write traversals as loops
 
-Write no recursive functions. That covers direct self-calls, mutual recursion
-and recursion through a callback or a returned closure. Walk trees and graphs
-with a loop over an explicit stack or queue, and convert recursion you find in
-code you are changing. Keep the visit order of the recursive version: a
-stack-based pre-order pushes children in reverse so the leftmost comes out
+Use a loop with an explicit stack or queue to walk trees and graphs. Do not write
+recursive functions, including functions that call each other or recurse through a
+callback or returned closure. When you change code that uses recursion, convert it
+to a loop.
+
+Keep the original visit order. For example, a depth-first pre-order traversal
+with a stack must push children in reverse so that it visits the leftmost child
 first.
 
-Call a traversal or search by its well-known name, in the function name and in
-its comment: `depthFirstPreOrder`, `depthFirstPostOrder`, `breadthFirst`,
-`topologicalOrder`, `dijkstra`, `aStar`. Rename vague names such as `walk`,
-`visit`, `run` or `search` when you touch them.
+Use the algorithm's common name in the function name and its comment, such as
+`depthFirstPreOrder`, `depthFirstPostOrder`, `breadthFirst`, `topologicalOrder`,
+`dijkstra`, or `aStar`. When you change a function with a vague name such as
+`walk`, `visit`, `run`, or `search`, rename it. If the traversal is part of a public
+function such as `layout`, keep that name and mention the algorithm in the comment.
 
-Keep one copy of each traversal helper. When a module already has one under
-another name, rename it there and update its callers instead of adding a
-second helper beside it.
+Keep one copy of each traversal helper. If the module already has one under
+another name, rename it and update its callers instead of adding a second.

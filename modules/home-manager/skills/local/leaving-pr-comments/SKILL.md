@@ -1,14 +1,14 @@
 ---
 name: leaving-pr-comments
-description: Use whenever leaving comments on GitHub.
+description: Format and write GitHub comments posted on the user's behalf. Use whenever leaving comments on GitHub, including pull request comments, inline review comments, and replies to reviewers or bots.
 ---
 
 <!-- Source: https://github.com/t3dotgg/tstack/blob/main/skills/leaving-pr-comments/SKILL.md -->
 
-# Leaving PR Comments
+# Leaving PR comments
 
-Prefix every agent-authored comment left on the user's behalf with this GitHub
-note callout:
+Start every comment you write on the user's behalf with this note, so readers
+know that an agent wrote it:
 
 ```md
 > [!NOTE]
@@ -17,34 +17,40 @@ note callout:
 Actual comment starts here.
 ```
 
-Use the human-readable name of the model that wrote the comment, as reported by
-the harness, runtime info, or model catalog, and the user's name or GitHub
-login. Treat models reported by the harness as public by default; do not omit or
-replace a known model name because it is newer than your training cutoff or
-unfamiliar.
+Replace `<user>` with the user's name or GitHub login. Replace `<model>` with the
+readable name of the model that wrote the comment, as reported by the harness,
+runtime information, or model catalog. A name that is new or unfamiliar to you is
+still safe to use. If the harness does not report a model, use the harness name
+alone. Never guess a model name.
 
-Use the harness name alone only when the harness does not expose a model name.
-Do not guess or substitute another model's name.
+Keep the attribution inside the note and your reply below it. The attribution
+line must start with the robot emoji. Do not add a second attribution, a heading,
+a horizontal rule, or a signature.
 
-Before posting, check the entire comment, including quoted text and
-attachments, for secrets and private details.
+## When to use the note
 
-Keep the attribution inside the note and the actual reply outside it. The
-context line must start with the robot emoji. Do not add a horizontal rule,
-Setext underline, heading, signature footer, or a second attribution.
+Use it for:
 
-Apply this format to top-level PR comments, inline review comments, replies to
-bots or reviewers, and written explanations used before resolving or
-dismissing feedback. Do not add it to PR descriptions, commit messages, or text
-the user explicitly asked to post verbatim without attribution.
+- top-level PR comments
+- inline review comments
+- replies to reviewers and bots
+- explanations posted before you resolve or dismiss feedback
 
-Write the comment itself in a direct style:
+Leave it out of PR descriptions, commit messages, and text the user asked you to
+post word for word without attribution.
 
-- Lead with the conclusion.
-- Cite the relevant code, behavior, check, or reproduction.
-- Keep it concise and avoid filler, canned thanks, or status narration.
-- Distinguish verified facts from judgment.
+## Write the comment
 
-Preview the final Markdown before posting so quoting and blank lines render as
-shown. After posting, verify that GitHub returned the comment or review URL.
-Resolve a review thread only after its response was posted successfully.
+- Start with the conclusion.
+- Point to the relevant code, behavior, check, or reproduction.
+- Keep it short. Skip filler, routine thanks, and progress updates.
+- Make clear which statements you verified and which are your judgment.
+
+## Post the comment
+
+1. Check the whole comment, including quotes and attachments, for secrets and
+   private details.
+2. Preview the final Markdown to confirm that quotes and blank lines render
+   correctly.
+3. Post it and confirm that GitHub returned a comment or review URL.
+4. Resolve the review thread, if appropriate, only after the reply is posted.

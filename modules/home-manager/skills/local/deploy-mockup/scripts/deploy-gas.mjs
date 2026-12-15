@@ -38,6 +38,17 @@ if (production && dirty && !process.argv.includes('--allow-dirty')) {
 const id = scriptId();
 
 const url = await withDeploymentLock(id, async () => {
+  // Find this branch's deployment first: a conflict must not use up a version.
+  const existing = listBranchDeployments().get(branch);
+  const registry = readRegistry();
+  const pinned = registry[branch]?.deploymentId;
+  if (pinned && existing && existing.deploymentId !== pinned) {
+    fail(`deployments.json pins ${branch} to ${pinned}, but Apps Script describes ${existing.deploymentId} as "${describeBranch(branch)}". Resolve this before deploying.`);
+  }
+  if (production && pinned && !existing) {
+    fail(`The pinned production deployment ${pinned} was not found. Not creating a new production URL; check \`npm run deployments:gas\`.`);
+  }
+
   // 1. Build, then 2. replace the project's working source with it.
   buildGas(branch);
   console.log('Pushing to Apps Script…');
@@ -50,17 +61,7 @@ const url = await withDeploymentLock(id, async () => {
   console.log(`Created version ${versionNumber} (${label})`);
   if (versionNumber >= VERSION_WARN) console.warn(`⚠ Version ${versionNumber} of at most 200: delete old versions in the Apps Script editor (Project history).`);
 
-  // 4. This branch's deployment, if it has one.
-  const existing = listBranchDeployments().get(branch);
-  const registry = readRegistry();
-  const pinned = registry[branch]?.deploymentId;
-  if (pinned && existing && existing.deploymentId !== pinned) {
-    fail(`deployments.json pins ${branch} to ${pinned}, but Apps Script describes ${existing.deploymentId} as "${describeBranch(branch)}". Resolve this before deploying.`);
-  }
-  if (production && pinned && !existing) {
-    fail(`The pinned production deployment ${pinned} was not found. Not creating a new production URL; check \`npm run deployments:gas\`.`);
-  }
-
+  // 4. Update this branch's deployment, or create one.
   let deploymentId;
   if (existing) {
     // Same deployment, new version: the URL stays.

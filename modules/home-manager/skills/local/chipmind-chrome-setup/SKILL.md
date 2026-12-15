@@ -1,66 +1,88 @@
 ---
 name: chipmind-chrome-setup
-description: Set up an authenticated Chipmind Chrome debugger browser context through chrome-devtools MCP. Use before browser debugging or when the isolated browser shows Unauthorized or session-token 403 responses.
+description: Set up an authenticated Chipmind Chrome debugger browser context through chrome-devtools MCP. Use before browser debugging or when the isolated browser shows Unauthorized or 401 responses.
 ---
 
-# Chipmind Chrome debugger setup
+# Set up Chrome for Chipmind
 
-Follow the host's browser selection rules; use this Chrome workflow when chrome-devtools
-is available and permitted. Use `chipmind-run` when an instance must be started or
-restarted; preserve its exact origin and instance-specific paths and ownership.
-Read the checkout's `docs/auth.md` to distinguish session-token authentication from SSO.
+Prepare a Chrome debugger browser that is signed in to a running Chipmind instance.
+Follow the host's rules for choosing a browser, and use this workflow when
+`chrome-devtools` is available and allowed.
 
-The parent invokes this skill by assigning its setup workflow to a dedicated subagent.
-The assigned setup subagent executes the steps itself without further delegation.
-While it owns setup, the parent and other agents leave that browser context untouched.
+Read the checkout's `docs/auth.md` to learn whether the instance uses a session key, no
+key, or single sign-on (SSO). Use `chipmind-run` if you need to start or restart
+an instance. Keep its exact origin, paths, and process ownership.
 
-## Initialize the session
+## Delegate the setup
 
-The parent MUST delegate token acquisition, bootstrap exchange, and browser session
-initialization to a dedicated subagent as one task: **make the target browser context
-authenticated and prove a protected API request succeeds**. Keep credential discovery,
-setup commands, retries, and raw auth diagnostics inside that subagent's context.
-Give it the checkout, exact origin, target browser context, and instance record/path;
-the parent does not read token files or request token values first.
+The main agent must give the whole setup to one dedicated subagent. This keeps
+credentials, setup commands, retries, and raw authentication output out of the main
+agent's context.
 
-The subagent returns only browser/page identifier, exact origin, auth mode, protected
-API path/status, and a short ready/blocked reason. It authenticates the browser in place;
-it never hands a token, bootstrap URL, storage dump, or raw setup transcript to the
-parent. If delegation or the required child tools are unavailable, reuse an already
-authenticated context or report the setup blocker. Do not fall back to acquiring the
-token in the main agent's context.
+Give the subagent:
 
-1. Find the running app's actual origin and auth mode. With Chrome, use `list_pages`
-   and reuse the app tab, or `new_page` for that origin. Retain its `pageId` for tools
-   that accept it, and select it where required. Keep `localhost` and `127.0.0.1`
-   distinct: their storage is separate. Prefer an already authenticated context.
-2. If session-token mode returns 403, inspect the current checkout's
-   `openhands/server/routes/bootstrap.py`, `openhands/server/listen.py`, launcher, and
-   `frontend/tests/global-setup.ts`. The server exposes `/_bootstrap_session?bt=…`
-   to exchange a launcher-issued, expiring, single-use bootstrap token. It exposes
-   **no HTTP endpoint to mint one**; `/_generate_bootstrap_token` is obsolete.
-3. Use an unconsumed bootstrap token belonging to this running backend when available.
-   `make start-backend` writes `.chipmind_bootstrap_token` in its checkout;
-   `make run` passes it through the environment to the browser it opens, which
-   normally consumes it. Check the launcher rather than assuming that file exists
-   or is current. Read/exchange credentials inside a local helper and seed the target
-   browser context programmatically, keeping values out of tool arguments and output.
-   The live-test setup demonstrates exchange and storage-state creation; its storage
-   file does not authenticate an unrelated MCP browser automatically.
-4. If no usable bootstrap or authenticated context exists, return the exact blocker.
-   Restart only a debug server this task owns and is authorized to restart, arranging
-   for the target browser to receive its bootstrap before another browser consumes it.
-   An expired or consumed bootstrap cannot be re-registered in the same server process.
-   Keep session authentication enabled. For SSO, use the existing login/cookie flow
-   instead of session-token bootstrap; report user-only login steps as blockers.
-5. After bootstrap and frontend initialization, verify that localStorage contains
-   `chipmind_session_token` by returning a boolean only, then request a relevant
-   protected API route from the same context. Attach `X-Session-Token` for manual
-   requests in session-token mode. Return only the path/status and readiness result;
-   a public health endpoint or a token's presence alone does not prove authentication.
+- the checkout and exact origin
+- the target browser context
+- the instance record or its path
+- this goal: authenticate the browser and prove that a protected API request
+  succeeds
 
-Never print credential values or include them in logs, reports, committed files, or
-child handoffs. Redact token-bearing URLs, headers, bootstrap HTML, and storage dumps.
-Keep temporary credential artifacts private and remove those created for this task
-after use.
+The main agent must not read token files or ask for token values. While setup runs,
+no other agent may use that browser context. The subagent does the work itself and
+does not delegate further.
 
+The subagent returns only:
+
+- the browser or page ID
+- the exact origin and authentication mode
+- the protected API path and response status
+- whether the browser is ready or blocked, with a short reason
+
+If you cannot delegate, or the subagent lacks the required tools, reuse a browser
+context that is already authenticated or report that setup is blocked. The main
+agent must not obtain the token itself.
+
+## Protect credentials
+
+Never print credentials or include them in tool arguments, logs, reports, committed
+files, or messages between agents. Redact URLs, headers, bootstrap links, and
+storage contents that contain tokens. Keep temporary credential files private, and
+delete the ones you created when you finish.
+
+## Authenticate the browser
+
+The subagent follows these steps:
+
+1. **Find the app.** Determine the running app's origin and authentication mode.
+   Use `list_pages` to find an existing tab, or open the origin with `new_page`.
+   Prefer a browser context that is already authenticated. Keep the `pageId` for
+   later calls, and select the page when a tool requires it. Treat `localhost` and
+   `127.0.0.1` as different origins, because the browser stores their data
+   separately.
+
+2. **Get the session key.** Read it from `<STATE_DIR>/server.lock`. `STATE_DIR` is
+   `~/.chipmind` by default. Confirm that the process recorded in the file is the instance
+   you want. The key works for as long as that server runs.
+
+   `make run` also opens a browser at `/_bootstrap_session?bt=<token>`. That token expires
+   and works only once, so the opened browser normally uses it up.
+
+3. **Set up the target browser.** Write a local helper that reads the key and creates a
+   private, temporary JavaScript file. The script stores the key in `localStorage` as
+   `chipmind_session_key` and returns only true or false. Run it by passing the file's path
+   as `sourcePath` to `evaluate_script`, then delete the file and reload the page.
+
+   Do not list network requests during setup, because their URLs can contain the key. If
+   the available tools cannot do this safely, report that setup is blocked.
+
+   If the instance uses SSO, follow its normal login flow instead. Report any login step
+   that only the user can complete.
+
+4. **Handle a missing key.** Report the exact reason. Restart only a debug server that this
+   task owns and that you are allowed to restart. Keep session authentication enabled.
+
+5. **Verify access.** If the instance uses a session key, check that `localStorage`
+   contains it and return only true or false. Then request `/api/chipmind/options/config`
+   from the same browser context, with the key in the `X-Session-API-Key` header. A missing
+   or invalid key returns 401. Return only the path, status, and whether the browser is
+   ready. A public health endpoint or a stored key does not prove that authentication works.

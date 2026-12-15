@@ -5,24 +5,55 @@ description: Update a custom coding skill using the user's corrections in the cu
 
 # Adjust a skill from corrections
 
-Turn the user's corrections in the available conversation into focused, reusable skill edits. Follow [edit-custom-skills](../edit-custom-skills/SKILL.md) for source discovery, editing, packaging, and validation from any working directory.
+Turn the user's corrections from this conversation into focused, reusable skill
+edits. Follow [edit-custom-skills](../edit-custom-skills/SKILL.md) to find the
+skill's source, edit it, and validate the result. That workflow applies from any
+working directory.
 
 ## Identify the correction
 
-Read the relevant conversation and inspect corrected code or diffs when available. Identify what the agent originally did, what the user wanted instead, and the conditions under which that distinction matters. Treat the user's statements and edits as evidence; the agent's own suggestions are not user preferences unless the user adopted them.
+Read the relevant conversation and any corrected code or diffs. Identify:
 
-Use the latest explicit correction when the user revised an earlier preference. Preserve meaningful scope: a requirement for one API, framework, or project should remain conditional. Distinguish a lasting preference from a temporary workaround or a factual bug fix. If the conversation lacks the correction being referenced, ask for that missing detail rather than inventing it.
+- what the agent did
+- what the user wanted instead
+- when the difference matters
 
-Infer the target skill from the user's request, language, and corrected behavior, then read its source and related examples. If several skills are plausible and placement would change their behavior, ask which should own the rule. If no suitable custom skill exists, propose its scope and ask before creating it; a request to adjust a skill alone does not select a new skill's scope.
+Base the rule on the user's statements and edits. The agent's own suggestions
+count only if the user adopted them.
 
-## Integrate the lesson
+If the user changed their mind, use their latest explicit correction. Keep the
+scope they gave: a requirement for one API, framework, or project stays limited
+to it. Separate lasting preferences from temporary workarounds and one-time bug
+fixes. If the conversation does not contain the correction, ask for it.
 
-Write the desired behavior positively with its trigger and constraints. Replace or refine the rule that caused the mismatch, keeping one authoritative statement. Reconcile contradictory examples and references within the requested scope. Preserve unrelated guidance and avoid appending a chronological transcript or a list of past mistakes.
+Choose the target skill from the user's request, the language, and the corrected
+behavior. Read its source and related examples. Ask the user when:
 
-Generalize only as far as the correction supports. For example, “hoist this environment read because both branches need it” supports sharing identical required setup while preserving call count and execution order; it does not establish that every environment read belongs at startup.
+- several skills could own the rule and the choice would change their behavior
+- no existing skill fits, in which case propose the scope of a new one first
 
-Add or revise a supporting example when requested or when prose alone leaves the corrected decision ambiguous. Keep examples inside the target skill, link them from the relevant rule, and validate executable code with the language's checks.
+## Update the skill
 
-## Complete the change
+State the desired behavior, when it applies, and any limits. Replace or refine
+the rule that caused the mistake so that only one rule covers the topic. Fix
+examples and references that contradict it, and leave unrelated guidance alone.
+Write the rule itself, not a history of past mistakes.
 
-Apply the shared editing workflow's checks and review the diff against the user's actual corrections. Report the correction-to-rule mapping briefly, the source files changed, and validation performed. Report any correction left unresolved and why. Installed copies refresh on the next Home Manager activation.
+Generalize only as far as the correction supports. Suppose the user says, "hoist
+this environment read because both branches need it." This supports sharing
+identical setup while keeping the same call count and execution order. It does
+not mean every environment read belongs at startup.
+
+Add or change an example when the user asks for one, or when the rule is unclear
+without it. Keep the example inside the skill's directory and link to it from the
+rule. Check executable examples with the language's usual tools.
+
+## Finish the change
+
+Run the checks from the shared editing workflow. Compare the diff with what the
+user actually said, then report:
+
+- which correction led to which rule
+- the source files changed
+- the checks you ran
+- any correction you could not resolve, and why

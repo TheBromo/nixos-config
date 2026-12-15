@@ -5,54 +5,92 @@ description: File a concise pull request. Use when the user asks to file, open, 
 
 <!-- Source: https://github.com/t3dotgg/tstack/blob/main/skills/file-pr/SKILL.md -->
 
-# File PR
+# File a PR
 
-Before filing, check whether a PR for this branch already exists. Review the
-diff locally against the base branch (usually `origin/main`) to make sure its
-contents match the goal.
+## Check the branch
 
-PR titles usually become commit messages, so follow the repository's title
-conventions. Look at recently merged PRs and Git history for examples. Prefer a
-concise, human-readable title that explains why the change matters:
+Check whether the branch already has a pull request. Then review the complete diff
+against the base branch, usually `origin/main`, including every commit. Confirm
+that the changes match the user's goal. If they do not, or if you find a bug, tell
+the user before you file the PR.
 
-BAD
+## Write the title
 
-> ❌ perf(server): negotiate permessage-deflate on the websocket
+PR titles often become commit messages, so follow the repository's conventions.
+Look at recently merged PRs and the Git history for examples. Write a short title
+that tells people why the change matters.
 
-GOOD
+Avoid:
 
-> ✅ perf(server): cut websocket frame size by 70%+ with gzipping
+> perf(server): negotiate permessage-deflate on the websocket
 
-Open the description with a simple explanation of the problem based on the
-user's original prompt, then briefly explain the solution. Do not lead with an
-implementation inventory:
+Prefer:
 
-BAD
+> perf(server): cut websocket frame size by 70%+ with gzipping
 
-> ❌ Removed implicit workspace carry-over from every "new thread" entry point (cmd+n / cmd+shift+o, sidebar v1/v2 buttons, command palette). New threads inherit only the project from context; branch, worktree, and env mode always come from the configured defaults. Deleted buildContextualThreadOptions, startNewThreadInProjectFromContext, and the v1 sidebar's seed-context machinery.
+## Write the description
 
-GOOD
+### Overview
 
-> ✅ My "new worktree" default was ignored when starting new threads on existing worktrees. Super unintuitive. Now your preferences always apply.
+Start with one short paragraph. Use the user's original request to explain the
+problem, then describe the new behavior and why it matters. Do not start with a
+list of code changes.
 
-## Changes for humans and agents
+Avoid:
 
-Inspect the complete diff against the intended base, including every commit in
-the PR. Keep the opening overview to one short paragraph explaining the problem,
-resulting behaviour, and why it matters. Follow it with a visible `## Changes`
-summary, then a collapsed file-by-file reference for other agents.
+> Removed implicit workspace carry-over from every "new thread" entry point
+> (cmd+n / cmd+shift+o, sidebar v1/v2 buttons, command palette). New threads
+> inherit only the project from context. Branch, worktree, and env mode always
+> come from the configured defaults. Deleted buildContextualThreadOptions,
+> startNewThreadInProjectFromContext, and the v1 sidebar's seed-context machinery.
 
-Write the visible summary around related behaviour or areas of the codebase.
-Explain what changed and its effect in plain language. For a small PR, naming a
-few files can be clearest. For a large PR, summarize by feature, module, or
-folder; group related tests, fixtures, generated outputs, and documentation.
-For example, describe a test folder as covering legacy document compatibility
-and selection behaviour instead of listing each test file. Mention individual
-files or symbols only when they help a human understand the change. Keep
-material behaviour changes and limitations visible rather than burying them in
-the reference. The summary must stand on its own without expanding the details.
+Prefer:
 
-Use this structure, adapting the summary to the size of the change:
+> My "new worktree" default was ignored when starting new threads on existing
+> worktrees. Super unintuitive. Now your preferences always apply.
+
+### Changes
+
+Add a `## Changes` section for human readers. Explain in plain language what
+changed and what effect it has. Group related changes by behavior or area of the
+codebase:
+
+- For a small PR, naming a few files may be the clearest option.
+- For a large PR, summarize by feature, module, or folder. Group related tests,
+  fixtures, generated files, and documentation. For example, say what a test
+  folder covers instead of listing each test.
+
+Mention a file or symbol only when it helps the reader. Include every important
+behavior change and limitation here, because readers may never open the detailed
+list that follows.
+
+### File-by-file details
+
+Add a collapsed list for other agents, with one entry for every changed file.
+Include deleted files, generated files, and lockfiles. Use full paths from the
+repository root and say what changed in each file. Do not replace entries with
+folders or glob patterns. List a renamed file once, with both paths.
+
+Leave out the `open` attribute so that the list stays collapsed. Keep blank lines
+around the Markdown inside `<details>` so that GitHub renders it.
+
+### Verification
+
+Add a short section that shows how you proved the change works. This can be
+command output, a temporary test, a scenario you ran, or captures from before and
+after. If you did not keep a permanent test because none met the repository's
+standard, write `Tests kept: none` and show the other evidence.
+
+### Attribution
+
+End with the model and harness that made the change, such as
+`Created with <model> in <harness>.` Include any subagent models that wrote part
+of it. Use the readable model name from the harness, runtime information, or model
+catalog, not its internal ID. A name that is new or unfamiliar to you is still
+safe to use. If the harness does not report a model, use the harness name alone.
+Never guess a model name.
+
+### Example
 
 ```markdown
 ## Overview
@@ -63,51 +101,39 @@ from older documents.
 ## Changes
 
 - The renderer handles diagram layout and drawing in a cancellable worker.
-- Tests in `tests/diagrams/` cover legacy document compatibility and selection.
-- Diagram documentation explains the renderer and saved-document behaviour.
+- Tests in `tests/diagrams/` cover older documents and selection.
+- The documentation explains the renderer and how saved documents behave.
 
 <details>
 <summary>File-by-file changes (for agents)</summary>
 
 - `src/diagrams/render.ts`: Runs layout and drawing in a cancellable worker.
-- `tests/diagrams/legacy.test.ts`: Checks older documents retain annotations.
+- `tests/diagrams/legacy.test.ts`: Checks that older documents keep annotations.
 - `tests/diagrams/selection.test.ts`: Checks selection highlighting.
-- `docs/diagrams.md`: Documents rendering and saved-document compatibility.
+- `docs/diagrams.md`: Documents rendering and support for saved documents.
 
 </details>
+
+## Verification
+
+<command and result, or other evidence>
+
+Created with <model> in <harness>.
 ```
 
-Inside the `<details>` block, include one bullet for every changed file,
-including additions, deletions, generated files, and lockfiles. Describe a
-rename in one bullet with both paths. Use full repository-relative paths and
-explain the substantive change in each file; do not replace individual entries
-with folders or globs here. Leave the block collapsed by omitting the `open`
-attribute, and keep blank lines around its Markdown content so GitHub renders
-the bullets. Base both descriptions on the final diff. Before submission,
-verify that the visible summary explains the overall change and the collapsed
-reference accounts for every changed file.
+## Open the PR
 
-Include a brief Verification section stating how you proved the change (repro
-command output, temporary test run before cleanup, scenario run, or
-before/after captures). When no permanent test cleared the repo's bar, write
-`Tests kept: none` and show the proof instead.
+Check that the title and description match the final diff, and that the text,
+quotes, and attachments contain no secrets or private details.
 
-End the description with the model name and harness that made the changes, for
-example `Created with <model> in <harness>.` Include subagent models that wrote
-part of the change. Use the human-readable model name reported by the harness,
-runtime info, or model catalog rather than a raw slug. Treat models reported by
-the harness as public by default; do not omit or replace a known model name
-because it is newer than your training cutoff or unfamiliar. Use the harness
-name alone only when the harness does not expose a model identity, and never
-substitute another model's name.
+Open a regular PR, not a draft, so that review bots run. If `gh pr create` fails
+because of the GraphQL rate limit, use the REST API:
 
-Before submission, check the title, description, quotes, and attachments for
-secrets and private details.
+```bash
+gh api repos/<owner>/<repo>/pulls \
+  -f title=... -f head=... -f base=... -F body=@<file>
+```
 
-Open a real PR rather than a draft so review bots run. If `gh pr create` fails
-because the GraphQL rate limit is used up, open it through REST with
-`gh api repos/<owner>/<repo>/pulls -f title=... -f head=... -f base=... -F body=@<file>`. If the user also asked
-to babysit it, continue with the `babysit-pr` skill.
-
-Do not post a follow-up PR comment unless it serves the user's request. When a
-comment is needed, use the `leaving-pr-comments` skill.
+If the user also asked you to watch the PR, continue with the `babysit-pr` skill.
+Post a separate comment only when the user's request calls for one, and use the
+`leaving-pr-comments` skill to write it.

@@ -5,114 +5,142 @@ description: Start, reuse, or stop a local Chipmind development instance, includ
 
 # Run a Chipmind instance
 
-Deliver a reachable instance of the requested checkout without disturbing other runs.
-Read that checkout's Makefile, `scripts/run_app.sh`, `docs/backend-debugging.md`, and
-the relevant config/runtime code before choosing overrides; names below describe the
-current implementation and must be checked against the checkout.
+Provide a working instance of the requested checkout without disturbing other
+instances on the machine.
 
-Delegate startup as a bounded task whenever the child can launch a process that
-survives its handoff. Give it the checkout, required runtime/features, and ownership
-scope. Its output is the checkout/commit, instance identifier, backend/frontend URLs,
-runtime, state/config/workspace paths, readiness result, log path, and durable process
-handle plus exact stop procedure. Return credential paths only, never values. If the
-child cannot retain a durable process, launch in a parent-owned terminal instead;
-delegate independent prerequisite/port inspection. Children finish without delegation.
+Before you choose any settings, read the checkout's Makefile, `scripts/run_app.sh`,
+`docs/backend-debugging.md`, and the relevant configuration and runtime code. The
+names below describe the current implementation, so confirm that they still match
+the checkout.
 
-## Identify and isolate
+## Delegate the startup
 
-1. Check existing listeners and known run records. Reuse an instance only after matching
-   its checkout, configuration, and required features. A responding port alone is not
-   enough. Choose an instance identifier unique among active runs.
-2. Allocate distinct free backend, frontend, and optional debugpy ports. Probe binding
-   on the chosen interface immediately before launch. Allocation is racy: if startup
-   loses a port, pick another and update every reference rather than stopping its owner.
-   Keep one exact browser origin, including hostname and port, throughout auth and tests.
-3. Give the instance a private runtime directory outside tracked source. Keep its config,
-   state, cache, workspace, bootstrap file, PID record, logs, and run metadata there.
-   Use owner-only permissions for config and credential artifacts. Preserve the real
-   HOME so dependencies and credentials resolve normally.
-4. Set `STATE_DIR` to the private state path. This isolates the default SQLite database,
-   conversations, settings, and process-sandbox registry. Verify both core and app-server
-   storage resolve there. Inspect inherited `DB_*`, `GCP_DB_*`, `SHARED_EVENT_STORAGE_PROVIDER`,
-   `FILE_STORE`, and `OH_*` overrides: a shared external database/cloud store or explicit
-   injector can bypass local state isolation. Use instance-specific storage or remove
-   those overrides only in the child environment when local storage is intended.
-   Inspect dotenv loading too: a checkout's `.env` can restore values removed from the
-   launch environment. When the task supplies all needed settings explicitly, use
-   `PYTHON_DOTENV_DISABLED=1` to keep repository dotenv files from reintroducing them.
-5. Use a private configuration selected with **both** Make's `CONFIG_FILE` and backend
-   `OPENHANDS_CONFIG_FILE`. Keep the source checkout's config untouched. Configure an
-   instance-specific writable workspace via `[sandbox]` mounts or local workspace path;
-   `WORKSPACE_BASE` alone does not replace an explicit sandbox mount. Copy only the
-   settings needed for the task; keep session authentication enabled in session-token mode.
-6. Override `BACKEND_PID_FILE` and `BOOTSTRAP_TOKEN_FILE` on Make's command line, even
-   for concurrent runs from the same checkout. The defaults are checkout-wide. Separate
-   source checkouts also avoid concurrent frontend builds and generated-file writes;
-   if sharing a checkout, serialize those operations and keep build/config inputs equal.
+Delegate startup when the subagent can launch a process that keeps running after it
+finishes. Provide the checkout, the required features, and the processes and files it
+may control. If its processes would not survive, start the instance in
+a terminal owned by the main agent. You can still delegate separate checks of
+prerequisites and ports. Subagents do not delegate further.
 
-`make run-local` selects HTTP ports but still shares config/state/PID files and can
-reconfigure the bundled Keycloak service. It is not a substitute for this isolation.
+The subagent returns:
 
-## Choose runtime and launch
+- the checkout, commit, and instance ID
+- the backend and frontend URLs
+- the paths for state, configuration, and workspace
+- the readiness result and log path
+- a lasting process handle and the exact steps to stop the instance
+- credential paths, but never credential values
 
-- For UI/API work without EDA requirements, use Docker sandboxes with `EDA_PROVIDER=none`,
-  or the process runtime (`RUNTIME=local`) if the task and host tools support it. A running
-  UI alone does not establish that tool execution or a real conversation works.
-- For Docker sandboxes, set a unique `SANDBOX_CONTAINER_NAME_PREFIX` for each instance.
-  The default prefix shares container discovery/reaping across app servers. Check explicit
-  sandbox injector settings too: they may bypass the environment fallback. Build/reuse
-  the sandbox image matching the checkout and avoid concurrent writes to a shared image tag.
-- The EDA container defaults to the fixed name `edacontainer`, also baked into sandbox
-  tool wrappers. Changing only `EDA_CONTAINER_NAME` leaves wrappers pointing at the wrong
-  container. For EDA-dependent work, inspect and coordinate an existing compatible EDA
-  service with matching workspace mounts, or configure/build matching wrappers and an
-  instance-specific EDA container. Never replace another run's EDA container to start yours.
-- Process sandboxes use host tools and additional ports. Verify available tool binaries,
-  workspace isolation, and the checkout's port-lock behavior. App HTTP ports alone are
-  not the full runtime port allocation. Native runs need `tmux` and `openvscode-server`;
-  model/Git settings may need configuration in the new state directory. Per-user tmux,
-  sandbox temp trees, and port locks remain shared; never delete their shared roots.
+## Isolate the instance
 
-Use a durable managed terminal/process session and retain its handle. A `make run`
-shape after paths and ports have been selected is:
+1. **Look for an existing instance.** Check listening ports and known run records.
+   Reuse an instance only if its checkout, configuration, and features match. A port
+   that responds is not enough evidence. For a new instance, choose an ID that no
+   active run uses.
+
+2. **Choose free ports.** Pick separate ports for the backend, the frontend, the VS Code
+   server, and `debugpy` if you need it. The VS Code server uses port 8001 unless you set
+   `OH_VSCODE_PORT`. Test that you can bind to each port on the chosen interface just
+   before launch. Another process can still take a port first. If that happens, choose a
+   new port and update every reference to it. Never stop the other
+   process. Use the same browser origin, including hostname and port, for
+   authentication and tests.
+
+3. **Create a private directory.** Put it outside tracked source files. Use it for
+   configuration, state, cache, workspace, process ID, logs, and the run record. Make
+   configuration and credential files readable only by their owner. Keep the real `HOME`
+   so that dependencies and credentials still resolve.
+
+4. **Isolate stored data.** Set `STATE_DIR` to a path in the private directory. The
+   server also writes `server.lock` there, which contains its session key. Never print
+   that key.
+
+   Inherited settings can point to another instance. Check `OH_*`, `CHIPMIND_*`, and
+   `SESSION_API_KEY`, and remove the ones you do not need from the new process's
+   environment only. A `.env` file in the checkout can restore them. If you supply every
+   required setting yourself, set `PYTHON_DOTENV_DISABLED=1` to prevent this.
+
+5. **Use a private configuration.** Pass its path through both Make's `CONFIG_FILE` and
+   the backend's `OPENHANDS_CONFIG_FILE`. Leave the checkout's configuration unchanged,
+   and copy only the settings the task needs. Keep session authentication enabled.
+
+6. **Use a private workspace and process file.** Set `WORKSPACE_BASE` and
+   `BACKEND_PID_FILE` on Make's command line. Otherwise, instances share `~/workspace`,
+   and runs from the same checkout share a process ID file.
+
+7. **Avoid build conflicts.** Prefer a separate checkout for each instance. If instances
+   must share one, build them one at a time with the same inputs.
+
+## Choose the tools
+
+The agent's tools run as processes on the host and need `tmux` and `openvscode-server`.
+
+For work that does not need electronic design automation (EDA) tools, set
+`EDA_PROVIDER=none`. Otherwise, those tools run in a container with the fixed name
+`edacontainer`. The tool wrappers also contain that name, so changing only
+`EDA_CONTAINER_NAME` makes them use the wrong container. The container must mount the
+instance's workspace. Coordinate with the run that owns the container, and never replace
+it to start yours.
+
+## Launch the instance
+
+Use a terminal or process session that stays open, and keep its handle. This example runs
+without EDA tools:
 
 ```sh
 env STATE_DIR="$instance_dir/state" CACHE_DIR="$instance_dir/cache" \
   OPENHANDS_CONFIG_FILE="$instance_dir/config.toml" \
-  SANDBOX_CONTAINER_NAME_PREFIX="chipmind-$instance_id-" \
+  OH_VSCODE_PORT="$vscode_port" PYTHON_DOTENV_DISABLED=1 \
   make run USE_VITE=1 EDA_PROVIDER=none \
   CONFIG_FILE="$instance_dir/config.toml" \
+  WORKSPACE_BASE="$instance_dir/workspace" \
   BACKEND_HOST=127.0.0.1 BACKEND_PORT="$backend_port" \
   BACKEND_DEV_PORT="$frontend_port" \
-  BACKEND_PID_FILE="$instance_dir/backend.pid" \
-  BOOTSTRAP_TOKEN_FILE="$instance_dir/bootstrap-token"
+  BACKEND_PID_FILE="$instance_dir/backend.pid"
 ```
 
-This example requires Docker and intentionally omits EDA; select the runtime the task
-needs. `make run` auto-opens and bootstraps a browser. For an isolated debugger browser,
-delegate `chipmind-chrome-setup` to arrange authentication in that exact context. If using separate
-`start-backend` / `start-frontend` sessions instead, pass matching overrides to both and
-retain both process handles. The standalone backend writes the private bootstrap file.
-Ensure Vite targets the selected backend and uses the requested frontend port; enable
-strict port binding or verify its actual port rather than accepting a silent fallback.
+Do not preview this with `make -n run`. Make still runs the recipe lines that contain
+`$(MAKE)`, so the app would start.
 
-For attach debugging, add `DEBUG_BACKEND=1 DEBUG_PORT="$debug_port"`. The backend waits
-for a debugger before app readiness, so attach/continue before judging startup failed.
+`make run` opens a browser and authenticates it. To use an isolated debugger browser
+instead, delegate its authentication to `chipmind-chrome-setup`.
 
-## Verify and stop
+You can also run `make start-backend` and `make start-frontend` in separate sessions.
+Pass matching settings to both and keep both process handles.
 
-Wait with bounded readiness probes while checking the owned process is alive. Discover
-the checkout's health routes rather than assuming `/ready` exists: the current server
-exposes `/alive` and `/health`. These establish liveness only. Verify the frontend's
-actual origin and API proxy, then a protected API call after authentication to establish
-application readiness. If the task needs conversations/tools, perform a minimal relevant
-runtime operation as well. Record redacted errors if readiness fails; stop only the failed
-run's owned processes before retrying. Keep a non-secret run record with all selected
-paths, ports, process handles, and cleanup instructions for later handoff.
+Make sure that Vite connects to the chosen backend and uses the requested frontend
+port. Vite may silently choose another port, so check which one it uses.
 
-Stop via Ctrl-C in the owned Make terminal (or its managed equivalent), allowing the
-launcher to clean up its children and sandboxes. With standalone services, stop each
-recorded process deliberately. Confirm the owned listeners are gone and other instances
-remain reachable. Use recorded ownership and process identity before escalating signals;
-never kill by a broad name/port pattern or run machine-wide Docker cleanup. Remove only
-this instance's temporary artifacts after processes exit; retain requested logs or state.
+To attach a debugger, add `DEBUG_BACKEND=1 DEBUG_PORT="$debug_port"`. The backend waits
+for the debugger before it becomes ready. Attach and continue execution before you
+decide that startup failed.
+
+## Verify the instance
+
+1. Wait for the instance with a time limit, and check that its process is still
+   running.
+2. Request `/ready` on the backend port until it succeeds. It returns 503 while the server
+   starts. `/alive` and `/health` show only that the server is running.
+3. Check the frontend's actual origin and its API proxy.
+4. After authentication, make a protected API request to confirm that the application
+   is ready.
+5. If the task needs conversations or tools, also run a small operation that uses them. A
+   working UI does not prove that they work.
+
+If a check fails, record the error without secrets. Stop only the processes from the
+failed run before you try again.
+
+Save a run record for later use. Include the chosen paths, ports, process handles, and
+cleanup steps, but no secrets.
+
+## Stop the instance
+
+1. Press Ctrl-C in the Make terminal, or use the equivalent in your process manager.
+   This lets the launcher stop its child processes. If you started the services
+   separately, stop each recorded process.
+2. Confirm that the instance's ports are closed and that other instances still
+   respond.
+3. If a process does not stop, use the run record to confirm its identity and owner
+   before you send a stronger signal. Never stop processes by a broad name or port
+   pattern, and never run Docker cleanup for the whole machine.
+4. After the processes exit, delete only this instance's temporary files. Keep any
+   logs or state the user asked for.

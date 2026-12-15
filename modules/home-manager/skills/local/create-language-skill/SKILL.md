@@ -5,26 +5,66 @@ description: Create a reusable language coding skill from the current codebase. 
 
 # Create a language skill
 
-Use the current codebase as evidence and the custom coding skills repository as the destination. Follow [edit-custom-skills](../edit-custom-skills/SKILL.md) for source discovery, editing, packaging, and validation, even when the current project is elsewhere.
+Study the current codebase and turn its conventions into a skill in the custom
+skills repository. Follow [edit-custom-skills](../edit-custom-skills/SKILL.md) to
+find that repository, edit the skill, and validate it. The two repositories can
+be in different places.
 
 ## Discover the conventions
 
-Identify the requested language. If unspecified, infer it from the active task and project manifests; ask when multiple languages are equally plausible and would produce different skills.
+Use the language the user named. Otherwise, infer it from the current task and
+the project's manifests. Ask if several languages are equally likely and would
+lead to different skills.
 
-Read applicable repository instructions, manifests, formatter/linter/type-checker configuration, and representative implementation and test files. Follow a few real paths through public interfaces, domain logic, I/O, and failure handling where those exist. Look for maintained patterns across files rather than treating the first example as the standard.
+Read the repository's instructions, manifests, and the configuration for its
+formatter, linter, and type checker. Then read representative code and tests.
+Follow a few real code paths through public interfaces, core logic, I/O, and
+error handling. Look for patterns that appear across several maintained files
+instead of copying the first example you find. In a small codebase, a single clear
+example can be enough, but tell the user which rules rest on one.
 
-Distinguish explicit standards and enforced checks from repeated conventions, one-off choices, and legacy inconsistencies. Prefer explicit guidance and maintained code when they disagree with older examples. Ask only when unresolved contradictions would materially change the proposed guidance.
+Sort what you find by how strongly the project supports it:
+
+- documented standards and enforced checks
+- conventions repeated across the codebase
+- one-time choices and leftovers from older code
+
+When these disagree, prefer documented standards and maintained code. Ask only
+when a contradiction would significantly change the skill.
 
 ## Write the skill
 
-Inspect existing custom language skills before creating one. If the requested language already has a skill, integrate supported additions there while preserving its established guidance; explain that an existing skill was updated.
+Check whether a skill for the language already exists. If it does, add your
+findings to it, keep its established guidance, and tell the user that you updated
+an existing skill.
 
-Write concise rules covering the evidenced decisions that matter, such as types and contracts, boundaries, errors, effects, dependencies, and testing. Each rule should tell a future agent when it applies and what to do. Separate transferable language guidance from framework-specific or project-specific choices, and state the scope of conditional rules. Avoid presenting local directory layouts, business names, or incidental implementation details as universal language conventions.
+Also check the upstream skills listed under `remotes` in
+`modules/home-manager/skills/default.nix`. You cannot edit those, and a local skill
+cannot reuse their names. If one covers the language, create a local skill with a
+different name that contains only what the upstream skill lacks.
 
-Keep the entrypoint focused on the working rules and validation workflow. Add supporting examples only when they clarify a non-obvious pattern or the user requests them; place them inside the skill and link them with conditions for reading. Adapt examples to remove secrets and project-specific data while preserving the behavior being taught.
+Write short rules for the decisions that matter, such as types, module
+boundaries, errors, side effects, dependencies, and tests. Each rule should say
+what to do and when. Keep general language advice separate from choices that
+belong to one framework or project. Do not present local directory layouts,
+business names, or incidental details as language conventions.
 
-Derive validation commands from actual project tooling. Express reusable commands with explicit path placeholders and conditions for lockfiles, dependencies, and tool availability. Carry over the relevant enforcement strength without assuming every future project has this project's toolchain. Verify any claim about configured checks against the configuration.
+Keep `SKILL.md` focused on the rules and the validation steps. Add an example
+only when the user asks for one or when it explains a pattern that is not
+obvious. Store it in the skill's directory and say when to read it. Remove
+secrets and project data without changing the behavior the example teaches.
 
-## Complete the change
+Take validation commands from the project's real tooling, and verify each claim
+about a check against its configuration. Use placeholders for paths, and say
+which lockfiles, dependencies, or tools a command needs. Keep checks as strict as
+they are in the project, but do not assume that other projects use the same
+tools.
 
-Validate the skill and any new examples using the shared editing workflow. Review each rule against the inspected evidence; remove unsupported assumptions and duplicate advice. Report the destination, the source conventions captured, checks performed, and any unresolved limitations. Creating the skill does not request changes to the source project's code or tooling.
+## Finish the change
+
+Validate the skill and its examples with the shared editing workflow. Compare
+each rule with the code you read, and remove duplicates and anything the code
+does not support. Leave the source project's code and tooling unchanged.
+
+Report where the skill lives, which conventions it captures, the checks you ran,
+and any remaining limitations.

@@ -1,48 +1,77 @@
 ---
 name: council
-description: Trigger this if the user says 'council'.
+description: Get independent reviews or feedback from two models made by different providers, then act on their findings. Use when the user says "council".
 ---
 
 # Council
 
-Before an audit, address outstanding PR comments, fix known issues, and run
-relevant checks. Give council the updated implementation; do not defer known
-fixes until reviews return. If the user wants to discard the implementation
-and explore new ideas, skip fixes to code being replaced.
+Ask two strong models from different providers to help with the user's request.
+This is usually a review or a request for feedback. The models are called
+delegates below.
 
-Bring in two delegates to help with the user's request, usually for review
-or feedback. Use one strong model from each of two different providers, at
-high reasoning effort. If the user's instructions name council members, use
-those. Otherwise pick the latest flagship model from each provider: Claude
-Opus and GPT Sol.
+## Prepare the work
 
-Use the API version of each harness (`<harness>_api`), not the subscription
-one: Claude through `claude_api` (Amazon Bedrock) and GPT through `codex_api`
-(Azure OpenAI).
+Before a review, address open PR comments, fix known problems, and run the
+relevant checks. The council should see the updated code. If the user wants to
+replace the implementation and explore new ideas, do not fix code that will be
+thrown away.
 
-In T3 Code, use `orchestrator_capabilities` to resolve the models on the
-`claude_api` and `codex_api` provider instances, then
-`delegate_task` to start one delegate per model in parallel. Elsewhere, use
-the `claude_api` and `codex_api` CLIs (`claude_api -p ...`,
-`codex_api exec ...`), read-only. If you cannot reach both providers, or a
-named member is unavailable, report it instead of substituting.
+## Choose the delegates
 
-Give each delegate the request and relevant context. For review or feedback,
-keep their work read-only. Collect their responses and summarize the useful
-findings, disagreements, and recommended next steps.
+Use the council members named in the user's instructions. Otherwise, use the
+latest Claude Opus and the latest GPT Sol, both with high reasoning effort.
 
-Do not wait idle. When a result arrives, check its findings against the code
-at once and decide what to fix while the other delegates run. Do not edit
-files while a delegate still reviews the same checkout. If the user's
-instructions mark a delegate as non-blocking, do not wait for it; treat a
-late result as feedback and do not record its score.
+Run them through these API versions of the tools, not the subscription versions:
 
-For a code review, ask each delegate for a score out of 10.
-Count each full review pass as one round.
-A fresh review after fixes starts a new round.
+| Model | Tool | Provider |
+| --- | --- | --- |
+| Claude | `claude_api` | Amazon Bedrock |
+| GPT | `codex_api` | Azure OpenAI |
 
-If the work ends in a pull request, put the results in the PR description.
-Put this section before the model and harness line at the end:
+If a provider or a named member is unavailable, tell the user. Do not replace it
+with another model.
+
+## Start the reviews
+
+Start both delegates in parallel:
+
+- **In T3 Code,** call `orchestrator_capabilities` to find the models on the
+  `claude_api` and `codex_api` provider instances. Then call `delegate_task` once
+  for each model.
+- **Elsewhere,** run both commands in read-only mode. The ID of the current Sol model
+  is usually the `model` setting in `~/.codex/config.toml`.
+
+  ```bash
+  claude_api -p --model opus --effort high --permission-mode plan "<brief>"
+  codex_api exec -s read-only -m <sol-model> -c model_reasoning_effort=high "<brief>"
+  ```
+
+Give each delegate the user's request and the context it needs. Keep the work
+read-only when you ask for a review or feedback. For a code review, also ask for a
+score out of 10.
+
+## Handle the results
+
+Do not sit idle while you wait. When the first result arrives, check its findings
+against the code and decide what to fix. Do not edit files while a delegate is
+still reviewing the same checkout.
+
+If the user's instructions say not to wait for a delegate, continue without it.
+Treat a late result as feedback and do not record its score.
+
+Summarize the useful findings, any disagreements, and the next steps you
+recommend. If you agree with a recommendation, make the change. Then start a fresh
+review in a new session. Include the earlier findings and what you did about each
+one. Repeat until all delegates are satisfied. Each full review pass counts as one
+round.
+
+Keep the work within the original scope. Push back on suggestions that would
+expand it.
+
+## Report the scores
+
+If the work ends in a pull request, add this section to its description, just
+before the line that names the model and harness:
 
 ```markdown
 ## Council review
@@ -55,13 +84,6 @@ Rounds: 2
 | GPT Sol | 8/10 | 10/10 |
 ```
 
-If a delegate gives no score, write `no score`. Do not invent one.
-If the PR is open, edit the description. Do not post a comment for this.
-If there is no PR, put the same results in the final reply only.
-
-If you agree with their recommendations, make the changes and request a fresh
-review after. Continue this process until all delegates are satisfied with the
-outcome.
-
-Do not let repeated reviews result in scope creep. It is your job to fight to
-keep scope limited.
+Write `no score` if a delegate did not give one. Never make up a score. If the PR
+is already open, edit its description instead of posting a comment. If there is
+no PR, include the results only in your final reply.
