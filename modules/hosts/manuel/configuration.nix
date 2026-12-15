@@ -7,29 +7,10 @@
 
       imports = [
         (self.lib.gitModule { signing = false; })
-        self.homeModules.nonRedistributable
         (self.lib.nixSettingsModule { })
-        self.homeModules.devtools
-        self.homeModules.console
-        self.homeModules.kubernetes
-        self.homeModules.node
-        self.homeModules.go
-        self.homeModules.starship
-        self.homeModules.atuin
-        self.homeModules.direnv
-        self.homeModules.bat
-        self.homeModules.wt
-        self.homeModules.terraform
-        self.homeModules.info
-        self.homeModules.dvt
-        self.homeModules.dvd
-        self.homeModules.nvimConfig
+        self.homeModules.headless
         (self.lib.ghosttyModule { isDarwin = false; })
         self.homeModules.TX-02
-        self.homeModules.claude
-        self.homeModules.codex
-        self.homeModules.opencode
-        self.homeModules.pi
       ];
 
       home = {

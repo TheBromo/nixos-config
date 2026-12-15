@@ -9,6 +9,9 @@
     }:
     let
       llmAgents = self.lib.llmAgents pkgs;
+      home = config.home.homeDirectory;
+      # The default CODEX_HOME; paths below must be absolute.
+      codexHome = "${home}/.codex";
       # Kept out of the repo and the store; created by hand (see azure below).
       azureKeyFile = "${config.xdg.configHome}/azure-openai/api-key";
       baseSettings = {
@@ -52,23 +55,27 @@
           openai-bundled = {
             last_updated = "2026-04-24T14:32:32Z";
             source_type = "local";
-            source = "/Users/manuel/.codex/.tmp/bundled-marketplaces/openai-bundled";
+            source = "${codexHome}/.tmp/bundled-marketplaces/openai-bundled";
           };
         };
 
         # Must be absolute.
         desktop.git-worktree-root = config.worktrees.directory;
 
-        projects = {
-          "/home/strenge/Development".trust_level = "trusted";
-          "/home/strenge/.config/nvim".trust_level = "trusted";
-          "/Users/manuel/Development".trust_level = "trusted";
-          "/Users/manuel/Development/nixos-config".trust_level = "trusted";
-          "/Users/manuel/Development/caveman".trust_level = "trusted";
-        };
+        projects =
+          lib.genAttrs
+            [
+              "${home}/Development"
+              "${home}/Development/nixos-config"
+              "${home}/Development/caveman"
+              "${config.xdg.configHome}/nvim"
+            ]
+            (_: {
+              trust_level = "trusted";
+            });
 
         hooks.state = {
-          "/home/strenge/.codex/hooks.json:session_start:0:0".trusted_hash =
+          "${codexHome}/hooks.json:session_start:0:0".trusted_hash =
             "sha256:bcf9397a6a66095da2fd157b8bf4949f51db7169f205a9b854c1fa9e27efcf92";
         };
 

@@ -70,7 +70,9 @@ nix build .#packages.x86_64-linux.tree-sitter-cli
 
 **Host configurations** in `modules/hosts/<name>/configuration.nix` compose modules and define per-host settings (username, home path, state version, which modules to include).
 
-**Hosts**: `manuel` (personal Linux) and `manuel-darwin` (personal macOS). `manuel-darwin` has a `manuel-darwin-macbook-pro` variant with a different worktree directory.
+**Hosts**: `manuel` (personal Linux), `manuel-darwin` (personal macOS) and `scratch` (headless x86-64 Linux for disposable VMs). `manuel-darwin` has a `manuel-darwin-macbook-pro` variant with a different worktree directory.
+
+**Shared terminal environment**: `homeModules.headless` holds the CLI modules every host imports (shell, dev tools, languages, cloud/Kubernetes, Neovim, worktrees, agents). Host configurations add git identity, nix cache settings and anything GUI, font or machine specific. Keep `headless` free of anything needing a display or `secrets/`; the scratch profile must build from a plain checkout. `self.lib.scratchHome { username, homeDirectory }` builds the scratch profile for any account.
 
 **Custom library**: `self.lib.gitModule` is a parameterized factory for git configuration supporting multiple identities.
 
