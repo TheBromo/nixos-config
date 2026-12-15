@@ -446,3 +446,51 @@ func TestDownRemovesTheRexHostAndRetriesAFailedRemoval(t *testing.T) {
 		t.Fatalf("left behind: hosts %+v access %v", f.rex.hosts, f.access.configured)
 	}
 }
+
+func TestAuthGitHubNeedsABootstrappedVM(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := context.Background()
+	reads := 0
+	read := func(_ context.Context, host string) (string, error) { reads++; return "tok-" + host, nil }
+	if err := f.svc.AuthGitHub(ctx, "exp", "github.com", read); err == nil {
+		t.Fatal("auth without a VM succeeded")
+	}
+	f.guest.failAt = StepActivate
+	if _, err := f.svc.Up(ctx, "exp", UpOptions{}); err == nil {
+		t.Fatal("up should have failed")
+	}
+	if err := f.svc.AuthGitHub(ctx, "exp", "github.com", read); !errors.Is(err, ErrNotReady) {
+		t.Fatalf("got %v, want ErrNotReady", err)
+	}
+	if reads != 0 {
+		t.Fatalf("token read %d times before the VM was ready", reads)
+	}
+	if _, err := f.svc.Up(ctx, "exp", UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.AuthGitHub(ctx, "exp", "github.com", read); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.github.logins) != 1 || f.github.logins[0] != "exp@github.com=tok-github.com" {
+		t.Fatalf("logins %v", f.github.logins)
+	}
+}
+
+func TestAuthGitHubWaitsForNobody(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := context.Background()
+	if _, err := f.svc.Up(ctx, "exp", UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := f.svc.Store.Lock("exp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	err = f.svc.AuthGitHub(ctx, "exp", "github.com", func(context.Context, string) (string, error) { return "t", nil })
+	if !errors.Is(err, state.ErrBusy) {
+		t.Fatalf("got %v, want ErrBusy", err)
+	}
+}

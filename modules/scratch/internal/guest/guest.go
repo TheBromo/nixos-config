@@ -35,7 +35,21 @@ type SSH struct {
 var (
 	_ lifecycle.Guest       = (*SSH)(nil)
 	_ lifecycle.ProbeReader = (*SSH)(nil)
+	_ lifecycle.GitHubLogin = (*SSH)(nil)
 )
+
+// LoginGitHub implements lifecycle.GitHubLogin. The token travels on stdin
+// only: never in an argument, the environment or the operation log.
+func (g *SSH) LoginGitHub(ctx context.Context, inst state.Instance, hostname, token string) error {
+	body, err := scripts.ReadFile("scripts/github.sh")
+	if err != nil {
+		return err
+	}
+	cmd := g.Access.Command(inst, "sh -c "+quote(string(body))+" github.sh "+quote(hostname))
+	cmd.Stdin = strings.NewReader(token + "\n")
+	_, err = g.Runner.Run(ctx, cmd)
+	return err
+}
 
 // ReadProbe implements lifecycle.ProbeReader.
 func (g *SSH) ReadProbe(ctx context.Context, inst state.Instance) (string, error) {

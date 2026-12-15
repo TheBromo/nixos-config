@@ -9,6 +9,7 @@ rex -S scratch-experiment new   # from the Mac: a session on the VM
 rex new                         # inside the VM (after ssh): its own Rex server
 ssh scratch-experiment    # SSH alias through IAP
 scratch list              # local records next to the labeled VMs in the project
+scratch auth experiment   # give gh and git on the VM a GitHub token from this Mac
 scratch down experiment   # delete the VM, its boot disk and local access
 ```
 
@@ -162,6 +163,40 @@ instance's public key goes into instance metadata. The SSH alias sets
 operator's own keys and agent are never offered to the VM. If gcloud's login
 has expired, `up` fails before creating anything; run `gcloud auth login`.
 
+### GitHub token
+
+`scratch auth NAME` logs `gh` on the VM in to GitHub. Home Manager already
+makes `gh` the git credential helper for github.com, so `git` over HTTPS uses
+the same token. Nothing reaches the VM until you run it.
+
+Use a fine-grained personal access token for this, not your own `gh` login:
+anything on the VM, including the agents, can use it. In GitHub → Settings →
+Developer settings → Fine-grained tokens, limit it to the repositories you
+work on in VMs, give it an expiry, and grant only what you need (for example
+Contents and Pull requests read/write, Metadata read). Then store it once in
+the login keychain; the command prompts for the token, so it never appears in
+your shell history or the process list:
+
+```sh
+security add-generic-password -U -s scratch-github -a github.com -w
+scratch auth experiment
+```
+
+The keychain item's account is the GitHub host; `--hostname` picks another
+(for example `scratch auth experiment --hostname github.zhaw.ch` with an item
+whose account is `github.zhaw.ch`; git's credential helper covers only
+github.com, so there only `gh` uses it). To read the token from elsewhere, set
+`SCRATCH_GITHUB_TOKEN_COMMAND` to a command that prints it, such as
+`op read op://Private/scratch-github/token`; `SCRATCH_GITHUB_HOST` is set for
+it.
+
+The token travels only on stdin over the SSH alias: never in an argument, the
+environment, the operation log, instance metadata, OpenTofu state or a source
+snapshot. On the VM it is in `~/.config/gh/hosts.yml` (mode 0600; there is no
+keyring), and it disappears with the VM. Run `auth` again to replace it, and
+revoke the token in GitHub if a VM may have been compromised. `auth` needs a
+bootstrapped VM and takes the instance lock, so it cannot race `down`.
+
 ## Concurrency
 
 Operations on one name exclude each other: a second `up` or `down` of the same
@@ -192,6 +227,8 @@ to the live VM status.
 | `scratch-NAME` missing from the Rex app | The app ignores hosts added from the command line. Add it with Add Remote Host… → `ssh://scratch-NAME`. |
 | The Rex app cannot reach the host, CLI can | The app starts ssh without the login PATH. The alias sets PATH for its ProxyCommand itself; run `scratch up NAME` to rewrite an alias from an older scratch. Check with `env -i HOME=$HOME ssh scratch-NAME true`. |
 | Inside the VM: `rex -S scratch-NAME ...` fails with `lookup scratch-NAME ... server misbehaving` | `scratch-NAME` is a Rex host on the Mac, unknown on the VM. Inside the VM use `rex new` / `rex ls` without `-S`. |
+| `no GitHub token stored for github.com` | Store one: `security add-generic-password -U -s scratch-github -a github.com -w`, or set `SCRATCH_GITHUB_TOKEN_COMMAND`. |
+| `scratch auth` fails with `HTTP 401: Bad credentials` | The token is expired, revoked or mistyped; replace the keychain item (`-U` updates it). |
 | `rex is not on PATH` | Install the Rex app, which provides the `rex` command. |
 
 To look inside a guest: `ssh scratch-NAME`, then `journalctl --user -u rex`,
@@ -239,7 +276,8 @@ downloads) are free; outbound traffic is negligible for terminal use.
 - State is local: other machines cannot manage or connect to a VM (see Local
   state). A GCS backend and `scratch attach` would lift this.
 - There is no automatic expiry; a forgotten VM costs money until `down`.
-- Agents are installed but not logged in, and no secrets reach the VM.
+- Agents are installed but not logged in. The only credential scratch can
+  hand over is a GitHub token, on request (`scratch auth`).
 - Ubuntu plus Nix is installed on every launch; a baked NixOS image would cut
   the bootstrap time.
 - In OS Login mode (not enforced in `chipmind-staging` today, so untested

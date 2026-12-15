@@ -3,6 +3,7 @@
 //	scratch up NAME     create NAME, or resume / reconcile it
 //	scratch down NAME   delete NAME and everything it owns
 //	scratch list        local records next to the labeled VMs in the project
+//	scratch auth NAME   log gh on NAME in to GitHub with a token from this Mac
 //
 // See docs/scratch-vms.md.
 package main
@@ -31,6 +32,7 @@ import (
 	"github.com/thebromo/nixos-config/scratch/internal/lifecycle"
 	"github.com/thebromo/nixos-config/scratch/internal/rexhost"
 	"github.com/thebromo/nixos-config/scratch/internal/run"
+	"github.com/thebromo/nixos-config/scratch/internal/secret"
 	"github.com/thebromo/nixos-config/scratch/internal/source"
 	"github.com/thebromo/nixos-config/scratch/internal/state"
 )
@@ -49,6 +51,7 @@ var commands = []command{
 	{"up", "NAME [flags]", "create NAME or resume it until it is ready", cmdUp},
 	{"down", "NAME", "delete NAME, its disk and its local access", cmdDown},
 	{"list", "[--json]", "list scratch VMs", cmdList},
+	{"auth", "NAME [flags]", "give NAME's gh and git a GitHub token from this Mac", cmdAuth},
 }
 
 func usage(w io.Writer) {
@@ -190,6 +193,7 @@ func newGeneration() string {
 // operation is one logged run of a lifecycle command.
 type operation struct {
 	svc     *lifecycle.Service
+	runner  run.Runner
 	logPath string
 	close   func()
 }
@@ -232,6 +236,7 @@ func (env *environment) open(name, op string) (*operation, error) {
 	}
 	g := &guest.SSH{Runner: runner, Access: acc}
 	svc := &lifecycle.Service{
+		GitHub:  g,
 		Sources: &source.Git{Runner: runner, Git: gitBin, Repo: env.repo, Warn: os.Stdout},
 		Guest:   g,
 		Probe:   g,
@@ -250,7 +255,7 @@ func (env *environment) open(name, op string) (*operation, error) {
 		SSHTimeout:     4 * time.Minute,
 		PollInterval:   5 * time.Second,
 	}
-	return &operation{svc: svc, logPath: logPath, close: func() { logFile.Close() }}, nil //nolint:errcheck,gosec // log file
+	return &operation{svc: svc, runner: runner, logPath: logPath, close: func() { logFile.Close() }}, nil //nolint:errcheck,gosec // log file
 }
 
 const logRetention = 30 * 24 * time.Hour
@@ -327,8 +332,9 @@ func cmdUp(ctx context.Context, env *environment, args []string) error {
 	fmt.Printf("\nOn this Mac:\n  ssh %s\n  rex -S %s new\n"+ //nolint:errcheck // result
 		"Rex app: the app does not list hosts added from the command line. Add it once with\n"+
 		"  Add Remote Host… → ssh://%s\n"+
-		"Inside the VM, plain `rex new` uses its own server.\n",
-		inst.SSHAlias, inst.SSHAlias, inst.SSHAlias)
+		"Inside the VM, plain `rex new` uses its own server.\n"+
+		"GitHub for gh and git on the VM: scratch auth %s\n",
+		inst.SSHAlias, inst.SSHAlias, inst.SSHAlias, name)
 	return nil
 }
 
@@ -354,6 +360,39 @@ func cmdDown(ctx context.Context, env *environment, args []string) error {
 		return nil
 	}
 	fmt.Printf("\n%s removed after %s\n", name, time.Since(start).Round(time.Second)) //nolint:errcheck // result
+	return nil
+}
+
+func cmdAuth(ctx context.Context, env *environment, args []string) error {
+	fs := flag.NewFlagSet("auth", flag.ContinueOnError)
+	hostname := fs.String("hostname", "github.com", "GitHub host")
+	fs.Usage = func() {
+		fmt.Fprintf(fs.Output(), "usage: scratch auth NAME [flags]\n\n"+ //nolint:errcheck // usage output
+			"Reads the token from $SCRATCH_GITHUB_TOKEN_COMMAND (its stdout), else from the\n"+
+			"keychain item %q with the host as account:\n"+
+			"  security add-generic-password -U -s %s -a github.com -w\n\n",
+			secret.KeychainService, secret.KeychainService)
+		fs.PrintDefaults()
+	}
+	name, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	security, err := exec.LookPath("security")
+	if err != nil && os.Getenv(secret.CommandVar) == "" {
+		return fmt.Errorf("no keychain (security is not on PATH); set SCRATCH_GITHUB_TOKEN_COMMAND: %w", err)
+	}
+	op, err := env.open(name, "auth")
+	if err != nil {
+		return err
+	}
+	defer op.close()
+	src := secret.GitHub{Runner: op.runner, Security: security, Command: os.Getenv(secret.CommandVar)}
+	if err := op.svc.AuthGitHub(ctx, name, *hostname, src.Token); err != nil {
+		fmt.Fprintf(os.Stderr, "\nscratch auth %s failed: %v\n  log: %s\n", name, err, op.logPath) //nolint:errcheck // report
+		return errors.New("failed")
+	}
+	fmt.Printf("\ngh and git on %s use the token for %s\n", name, *hostname) //nolint:errcheck // result
 	return nil
 }
 

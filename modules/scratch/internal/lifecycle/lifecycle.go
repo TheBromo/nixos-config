@@ -140,6 +140,7 @@ type Service struct {
 	Guest    Guest
 	Rex      Rex
 	Probe    ProbeReader
+	GitHub   GitHubLogin
 	Clock    Clock
 	Out      io.Writer
 	Defaults Defaults
