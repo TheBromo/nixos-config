@@ -26,6 +26,7 @@
         self.homeModules.TX-02
         self.homeModules.zedCyberdream
         self.homeModules.timewarrior
+        self.homeModules.scratch
       ];
 
       home = {

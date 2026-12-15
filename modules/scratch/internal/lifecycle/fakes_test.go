@@ -1,0 +1,194 @@
+package lifecycle
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/thebromo/nixos-config/scratch/internal/state"
+)
+
+// fakeCloud is an in-memory project with one zone.
+type fakeCloud struct {
+	vms        map[string]fakeVM // by instance name
+	nextID     int
+	applies    int
+	destroyErr error
+	applyErr   error
+	osLogin    bool
+	hostKeys   []string
+	// byDir is what each OpenTofu directory's state owns.
+	byDir map[string]string
+}
+
+type fakeVM struct {
+	id     string
+	labels map[string]string
+	disk   bool
+}
+
+func newFakeCloud() *fakeCloud {
+	return &fakeCloud{vms: map[string]fakeVM{}, byDir: map[string]string{}, nextID: 1000, hostKeys: []string{"ssh-ed25519 AAAA"}}
+}
+
+func (c *fakeCloud) CheckAccess(context.Context, string) (Policy, error) {
+	return Policy{Operator: "op@example.com", OSLoginEnforced: c.osLogin}, nil
+}
+
+func (c *fakeCloud) OSLoginAccount(context.Context, string) (state.Account, error) {
+	return state.Account{Mode: state.AccountOSLogin, User: "op_example_com", Home: "/home/op_example_com"}, nil
+}
+
+func (c *fakeCloud) PrepareCreate(_ context.Context, spec *state.Spec, _ Defaults) error {
+	spec.Image = "image-1"
+	return nil
+}
+
+func (c *fakeCloud) ApplyFoundation(_ context.Context, _ string, f state.Foundation) (map[string]string, error) {
+	out := map[string]string{}
+	for r := range f.Subnets {
+		out[r] = "subnet-" + r
+	}
+	return out, nil
+}
+
+func (c *fakeCloud) ApplyInstance(_ context.Context, dir string, in InstanceInput, _ bool) (Applied, error) {
+	c.applies++
+	if c.applyErr != nil {
+		return Applied{}, c.applyErr
+	}
+	name := in.Instance.InstanceName
+	c.byDir[dir] = name
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return Applied{}, err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "terraform.tfstate"), []byte("{}"), 0o600); err != nil {
+		return Applied{}, err
+	}
+	vm, ok := c.vms[name]
+	if !ok {
+		c.nextID++
+		vm = fakeVM{id: itoa(c.nextID), disk: true}
+	}
+	vm.labels = in.Labels
+	c.vms[name] = vm
+	return Applied{InstanceID: vm.id, BootDisk: "disks/" + name}, nil
+}
+
+func (c *fakeCloud) Observe(_ context.Context, inst state.Instance) (Observation, error) {
+	vm, ok := c.vms[inst.InstanceName]
+	if !ok {
+		return Observation{}, nil
+	}
+	return Observation{Exists: true, ID: vm.id, Status: "RUNNING", Generation: vm.labels[LabelGeneration], DiskExists: vm.disk}, nil
+}
+
+func (c *fakeCloud) HostKeys(context.Context, state.Instance) ([]string, error) {
+	return c.hostKeys, nil
+}
+
+func (c *fakeCloud) DestroyInstance(_ context.Context, dir string) error {
+	if c.destroyErr != nil {
+		return c.destroyErr
+	}
+	delete(c.vms, c.byDir[dir])
+	return nil
+}
+
+func (c *fakeCloud) ListOwned(context.Context, string) ([]Owned, error) {
+	var out []Owned
+	for name, vm := range c.vms {
+		out = append(out, Owned{Name: name, ID: vm.id, Status: "RUNNING", ScratchName: vm.labels[LabelName]})
+	}
+	return out, nil
+}
+
+func itoa(n int) string { return strconv.Itoa(n) }
+
+type fakeAccess struct {
+	configured map[string]bool
+	removeErr  error
+	reachable  bool
+}
+
+func (a *fakeAccess) EnsureKey(_ context.Context, inst *state.Instance) (string, error) {
+	inst.Artifacts.IdentityFile = "/keys/" + inst.Name
+	return "ssh-ed25519 KEY", nil
+}
+
+func (a *fakeAccess) Authorize(context.Context, *state.Instance, string) error { return nil }
+
+func (a *fakeAccess) Configure(_ context.Context, inst *state.Instance, _ []string) error {
+	a.configured[inst.Name] = true
+	inst.Artifacts.SSHConfig = "/ssh/" + inst.Name
+	return nil
+}
+
+func (a *fakeAccess) Reachable(context.Context, state.Instance) error {
+	if !a.reachable {
+		return errors.New("connection refused")
+	}
+	return nil
+}
+
+func (a *fakeAccess) Remove(_ context.Context, inst *state.Instance) error {
+	if a.removeErr != nil {
+		return a.removeErr
+	}
+	delete(a.configured, inst.Name)
+	inst.Artifacts = state.Artifacts{}
+	return nil
+}
+
+// fakeClock advances only when slept.
+type fakeClock struct{ now time.Time }
+
+func (c *fakeClock) Now() time.Time { return c.now }
+
+func (c *fakeClock) Sleep(_ context.Context, d time.Duration) error {
+	c.now = c.now.Add(d)
+	return nil
+}
+
+type fixture struct {
+	svc    *Service
+	cloud  *fakeCloud
+	access *fakeAccess
+}
+
+func newFixture(t *testing.T) fixture {
+	t.Helper()
+	cloud := newFakeCloud()
+	acc := &fakeAccess{configured: map[string]bool{}, reachable: true}
+	gen := 0
+	svc := &Service{
+		Store:  state.Store{Root: t.TempDir()},
+		Cloud:  cloud,
+		Access: acc,
+		Clock:  &fakeClock{now: time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)},
+		Out:    io.Discard,
+		Defaults: Defaults{
+			Project: "proj", Zone: "europe-west6-b", MachineType: "e2-standard-4",
+			DiskSizeGB: 80, DiskType: "pd-balanced", User: "manuel",
+		},
+		NewGeneration:  func() string { gen++; return "gen" + itoa(gen) },
+		HostKeyTimeout: time.Minute,
+		SSHTimeout:     time.Minute,
+		PollInterval:   5 * time.Second,
+	}
+	return fixture{svc: svc, cloud: cloud, access: acc}
+}
+
+func (f fixture) load(t *testing.T, name string) (state.Instance, bool) {
+	t.Helper()
+	inst, ok, err := f.svc.Store.Load(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return inst, ok
+}

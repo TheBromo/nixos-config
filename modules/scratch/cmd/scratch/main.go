@@ -1,0 +1,352 @@
+// Command scratch creates and removes disposable development VMs on GCP.
+//
+//	scratch up NAME     create NAME, or resume / reconcile it
+//	scratch down NAME   delete NAME and everything it owns
+//	scratch list        local records next to the labeled VMs in the project
+//
+// See docs/scratch-vms.md.
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"syscall"
+	"text/tabwriter"
+	"time"
+
+	"github.com/thebromo/nixos-config/scratch/internal/access"
+	"github.com/thebromo/nixos-config/scratch/internal/gcp"
+	"github.com/thebromo/nixos-config/scratch/internal/lifecycle"
+	"github.com/thebromo/nixos-config/scratch/internal/run"
+	"github.com/thebromo/nixos-config/scratch/internal/state"
+)
+
+// Set by the Nix package to OpenTofu bundled with the Google provider.
+var tofuPath = "tofu"
+
+type command struct {
+	name    string
+	args    string
+	summary string
+	run     func(ctx context.Context, env *environment, args []string) error
+}
+
+var commands = []command{
+	{"up", "NAME [flags]", "create NAME or resume it until it is ready", cmdUp},
+	{"down", "NAME", "delete NAME, its disk and its local access", cmdDown},
+	{"list", "[--json]", "list scratch VMs", cmdList},
+}
+
+func usage(w io.Writer) {
+	fmt.Fprintln(w, "usage: scratch COMMAND ...") //nolint:errcheck // usage output
+	for _, c := range commands {
+		fmt.Fprintf(w, "  scratch %-5s %-14s %s\n", c.name, c.args, c.summary) //nolint:errcheck // usage output
+	}
+}
+
+const exitUsage = 2
+
+func main() {
+	if len(os.Args) < 2 {
+		usage(os.Stderr)
+		os.Exit(exitUsage)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	for _, c := range commands {
+		if c.name != os.Args[1] {
+			continue
+		}
+		env, err := newEnvironment()
+		if err == nil {
+			err = c.run(ctx, env, os.Args[2:])
+		}
+		if errors.Is(err, errUsage) {
+			os.Exit(exitUsage)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "scratch:", err) //nolint:errcheck // final error
+			os.Exit(1)
+		}
+		return
+	}
+	if os.Args[1] == "-h" || os.Args[1] == "--help" || os.Args[1] == "help" {
+		usage(os.Stdout)
+		return
+	}
+	usage(os.Stderr)
+	os.Exit(exitUsage)
+}
+
+var errUsage = errors.New("usage")
+
+// environment is every host input, read once.
+type environment struct {
+	home     string
+	store    state.Store
+	defaults lifecycle.Defaults
+	gcloud   string
+}
+
+func newEnvironment() (*environment, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	root := os.Getenv("SCRATCH_STATE_DIR")
+	if root == "" {
+		base := os.Getenv("XDG_STATE_HOME")
+		if base == "" {
+			base = filepath.Join(home, ".local", "state")
+		}
+		root = filepath.Join(base, "scratch")
+	}
+	gcloud, err := exec.LookPath("gcloud")
+	if err != nil {
+		return nil, fmt.Errorf("gcloud is not on PATH: %w", err)
+	}
+	if gcloud, err = filepath.Abs(gcloud); err != nil {
+		return nil, err
+	}
+	return &environment{
+		home:   home,
+		store:  state.Store{Root: root},
+		gcloud: gcloud,
+		defaults: lifecycle.Defaults{
+			Project:      envOr("SCRATCH_PROJECT", "chipmind-staging"),
+			Zone:         envOr("SCRATCH_ZONE", "europe-west6-b"),
+			MachineType:  envOr("SCRATCH_MACHINE_TYPE", "e2-standard-4"),
+			DiskSizeGB:   80,
+			DiskType:     "pd-balanced",
+			ImageProject: "ubuntu-os-cloud",
+			ImageFamily:  "ubuntu-2404-lts-amd64",
+			User:         envOr("SCRATCH_USER", "manuel"),
+		},
+	}, nil
+}
+
+func envOr(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
+}
+
+type realClock struct{}
+
+func (realClock) Now() time.Time { return time.Now() }
+
+func (realClock) Sleep(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+func newGeneration() string {
+	b := make([]byte, 8)
+	if _, err := rand.Read(b); err != nil {
+		panic("crypto/rand failed: " + err.Error())
+	}
+	return hex.EncodeToString(b)
+}
+
+// operation is one logged run of a lifecycle command.
+type operation struct {
+	svc     *lifecycle.Service
+	logPath string
+	close   func()
+}
+
+func (env *environment) open(name, op string) (*operation, error) {
+	logDir := filepath.Join(env.store.Root, "logs")
+	if err := os.MkdirAll(logDir, 0o700); err != nil {
+		return nil, err
+	}
+	logPath := filepath.Join(logDir, fmt.Sprintf("%s-%s-%s.log", name, time.Now().UTC().Format("20060102T150405Z"), op))
+	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	runner := run.Exec{Log: logFile}
+	tokens := &gcp.Tokens{Runner: runner, Gcloud: env.gcloud}
+	sshBin, err := exec.LookPath("ssh")
+	if err != nil {
+		return nil, err
+	}
+	keygen, err := exec.LookPath("ssh-keygen")
+	if err != nil {
+		return nil, err
+	}
+	acc := &access.Local{
+		Runner: runner, Store: env.store, Home: env.home, Gcloud: env.gcloud,
+		SSH: sshBin, SSHKeygen: keygen,
+		// Not os.TempDir(): macOS paths there overflow the socket path limit.
+		ControlDir: filepath.Join("/tmp", "scratch-"+strconv.Itoa(os.Getuid())),
+	}
+	svc := &lifecycle.Service{
+		Store:          env.store,
+		Cloud:          &gcp.Cloud{Runner: runner, Tokens: tokens, Gcloud: env.gcloud, Tofu: tofuPath},
+		Access:         acc,
+		Clock:          realClock{},
+		Out:            os.Stdout,
+		Defaults:       env.defaults,
+		NewGeneration:  newGeneration,
+		HostKeyTimeout: 4 * time.Minute,
+		SSHTimeout:     4 * time.Minute,
+		PollInterval:   5 * time.Second,
+	}
+	return &operation{svc: svc, logPath: logPath, close: func() { logFile.Close() }}, nil //nolint:errcheck,gosec // log file
+}
+
+func parse(fs *flag.FlagSet, args []string) (string, error) {
+	// Accept flags before and after NAME.
+	var name string
+	for {
+		if err := fs.Parse(args); err != nil {
+			return "", errUsage
+		}
+		if fs.NArg() == 0 {
+			break
+		}
+		if name != "" {
+			fmt.Fprintln(os.Stderr, "scratch: only one NAME") //nolint:errcheck // usage output
+			return "", errUsage
+		}
+		name, args = fs.Arg(0), fs.Args()[1:]
+	}
+	if name == "" {
+		fs.Usage()
+		return "", errUsage
+	}
+	return name, nil
+}
+
+func cmdUp(ctx context.Context, env *environment, args []string) error {
+	fs := flag.NewFlagSet("up", flag.ContinueOnError)
+	var opts lifecycle.UpOptions
+	fs.StringVar(&opts.Spec.Project, "project", "", "GCP project (default "+env.defaults.Project+")")
+	fs.StringVar(&opts.Spec.Zone, "zone", "", "zone (default "+env.defaults.Zone+")")
+	fs.StringVar(&opts.Spec.MachineType, "machine-type", "", "machine type (default "+env.defaults.MachineType+")")
+	fs.IntVar(&opts.Spec.DiskSizeGB, "disk-size", 0, "boot disk size in GB (default "+strconv.Itoa(env.defaults.DiskSizeGB)+")")
+	fs.BoolVar(&opts.Replace, "replace", false, "allow deleting and recreating an existing VM")
+	fs.Usage = func() {
+		fmt.Fprintln(fs.Output(), "usage: scratch up NAME [flags]") //nolint:errcheck // usage output
+		fs.PrintDefaults()
+	}
+	name, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	op, err := env.open(name, "up")
+	if err != nil {
+		return err
+	}
+	defer op.close()
+	start := time.Now()
+	inst, err := op.svc.Up(ctx, name, opts)
+	if err != nil {
+		return failure(op, name, "up", err)
+	}
+	fmt.Printf("\n%s is %s after %s\n  ssh %s\n", name, inst.Phase, time.Since(start).Round(time.Second), inst.SSHAlias) //nolint:errcheck // result
+	return nil
+}
+
+func cmdDown(ctx context.Context, env *environment, args []string) error {
+	fs := flag.NewFlagSet("down", flag.ContinueOnError)
+	fs.Usage = func() { fmt.Fprintln(fs.Output(), "usage: scratch down NAME") } //nolint:errcheck // usage output
+	name, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	op, err := env.open(name, "down")
+	if err != nil {
+		return err
+	}
+	defer op.close()
+	start := time.Now()
+	res, err := op.svc.Down(ctx, name)
+	if err != nil {
+		return failure(op, name, "down", err)
+	}
+	if !res.Found {
+		fmt.Printf("%s: nothing to remove\n", name) //nolint:errcheck // result
+		return nil
+	}
+	fmt.Printf("\n%s removed after %s\n", name, time.Since(start).Round(time.Second)) //nolint:errcheck // result
+	return nil
+}
+
+func failure(op *operation, name, verb string, err error) error {
+	fmt.Fprintf(os.Stderr, "\nscratch %s %s failed: %v\n  log: %s\n", verb, name, err, op.logPath) //nolint:errcheck // report
+	switch {
+	case errors.Is(err, state.ErrBusy):
+	case errors.Is(err, lifecycle.ErrLocalCleanup):
+		fmt.Fprintf(os.Stderr, "  the VM and its disk are deleted; retry the local cleanup: scratch down %s\n", name) //nolint:errcheck // report
+	case verb == "up":
+		fmt.Fprintf(os.Stderr, "  resume: scratch up %s\n  remove: scratch down %s\n", name, name) //nolint:errcheck // report
+	default:
+		fmt.Fprintf(os.Stderr, "  the state and SSH access are kept; retry: scratch down %s\n", name) //nolint:errcheck // report
+	}
+	return errors.New("failed")
+}
+
+func cmdList(ctx context.Context, env *environment, args []string) error {
+	fs := flag.NewFlagSet("list", flag.ContinueOnError)
+	asJSON := fs.Bool("json", false, "print JSON")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
+		return errUsage
+	}
+	op, err := env.open("list", "list")
+	if err != nil {
+		return err
+	}
+	defer op.close()
+	rows, listErr := op.svc.List(ctx)
+	if *asJSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(rows); err != nil {
+			return err
+		}
+	} else {
+		tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(tw, "NAME\tPHASE\tCLOUD\tZONE\tINSTANCE\tNOTE") //nolint:errcheck // table
+		for _, r := range rows {
+			note := r.LastError
+			if r.Untracked {
+				note = "no local record (owner " + r.Owner + ")"
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", r.Name, r.Phase, r.Cloud, r.Zone, r.Instance, truncate(note, 60)) //nolint:errcheck // table
+		}
+		if err := tw.Flush(); err != nil {
+			return err
+		}
+	}
+	if listErr != nil {
+		return fmt.Errorf("querying the cloud (local records shown): %w", listErr)
+	}
+	return nil
+}
+
+func truncate(s string, n int) string {
+	if len(s) > n {
+		return s[:n-1] + "…"
+	}
+	return s
+}

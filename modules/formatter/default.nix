@@ -6,23 +6,31 @@
 {
   imports = [ inputs.treefmt-nix.flakeModule ];
 
-  perSystem = {
-    treefmt = {
-      projectRootFile = "flake.nix";
+  perSystem =
+    { pkgs, ... }:
+    {
+      treefmt = {
+        projectRootFile = "flake.nix";
 
-      programs.nixfmt.enable = true;
-      programs.yamlfmt.enable = true;
+        programs.nixfmt.enable = true;
+        programs.yamlfmt.enable = true;
+        programs.gofumpt.enable = true;
+        # OpenTofu's formatter, same rules as `terraform fmt`.
+        programs.terraform = {
+          enable = true;
+          package = pkgs.opentofu;
+        };
 
-      settings.global.excludes = [
-        # git-crypt encrypted, must never be rewritten
-        "secrets/**"
-        "secret-key"
-        "*.lock"
-        "*.png"
-        "*.jpg"
-        "*.tar.xz"
-        ".DS_Store"
-      ];
+        settings.global.excludes = [
+          # git-crypt encrypted, must never be rewritten
+          "secrets/**"
+          "secret-key"
+          "*.lock"
+          "*.png"
+          "*.jpg"
+          "*.tar.xz"
+          ".DS_Store"
+        ];
+      };
     };
-  };
 }
