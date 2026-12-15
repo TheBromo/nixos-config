@@ -320,7 +320,8 @@ func cmdUp(ctx context.Context, env *environment, args []string) error {
 	if err != nil {
 		return failure(op, name, "up", err)
 	}
-	fmt.Printf("\n%s is %s after %s\n  ssh %s\n  rex -S %s\n", name, inst.Phase, time.Since(start).Round(time.Second), inst.SSHAlias, inst.SSHAlias) //nolint:errcheck // result
+	fmt.Printf("\n%s is %s after %s\n  ssh %s\n  rex -S %s new    (or pick host %s in the Rex app)\n", //nolint:errcheck // result
+		name, inst.Phase, time.Since(start).Round(time.Second), inst.SSHAlias, inst.SSHAlias, inst.SSHAlias)
 	if inst.Source != nil {
 		fmt.Printf("  source %s\n", inst.Source.ID()) //nolint:errcheck // result
 	}

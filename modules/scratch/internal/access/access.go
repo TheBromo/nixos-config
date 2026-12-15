@@ -112,7 +112,7 @@ Host {{.Alias}}
   StrictHostKeyChecking yes
   ServerAliveInterval 30
   ServerAliveCountMax 4
-  ProxyCommand {{.Gcloud}} compute start-iap-tunnel {{.Instance}} 22 --listen-on-stdin --project={{.Project}} --zone={{.Zone}} --quiet
+  ProxyCommand /usr/bin/env PATH={{.ProxyPath}} {{.Gcloud}} compute start-iap-tunnel {{.Instance}} 22 --listen-on-stdin --project={{.Project}} --zone={{.Zone}} --quiet
 `))
 
 // Configure implements lifecycle.Access.
@@ -131,7 +131,7 @@ func (l *Local) Configure(_ context.Context, inst *state.Instance, hostKeys []st
 	if err := fragment.Execute(&buf, map[string]string{
 		"Name": inst.Name, "Alias": inst.SSHAlias, "Instance": inst.InstanceName,
 		"User": inst.Account.User, "Identity": inst.Artifacts.IdentityFile, "KnownHosts": known,
-		"Gcloud": l.Gcloud, "Project": inst.Spec.Project, "Zone": inst.Spec.Zone,
+		"Gcloud": l.Gcloud, "ProxyPath": l.proxyPath(), "Project": inst.Spec.Project, "Zone": inst.Spec.Zone,
 	}); err != nil {
 		return fmt.Errorf("rendering the SSH alias: %w", err)
 	}
@@ -141,6 +141,15 @@ func (l *Local) Configure(_ context.Context, inst *state.Instance, hostKeys []st
 	}
 	inst.Artifacts.SSHConfig = path
 	return l.ensureInclude()
+}
+
+// systemPath is where gcloud's wrapper finds realpath, dirname and friends.
+const systemPath = "/usr/bin:/bin:/usr/sbin:/sbin"
+
+// proxyPath is the PATH the IAP ProxyCommand runs with. The Rex app starts
+// ssh without the login PATH, and gcloud's wrapper fails without one.
+func (l *Local) proxyPath() string {
+	return filepath.Dir(l.Gcloud) + ":" + systemPath
 }
 
 // ensureInclude puts IncludeLine at the top of ~/.ssh/config, where it

@@ -62,7 +62,7 @@ func TestConfigureAddsTheIncludeOnceAtTheTop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"Host scratch-exp\n", "IdentityAgent none", "StrictHostKeyChecking yes", "start-iap-tunnel nixscratch-exp 22 --listen-on-stdin --project=proj --zone=europe-west6-b"} {
+	for _, want := range []string{"Host scratch-exp\n", "IdentityAgent none", "StrictHostKeyChecking yes", "ProxyCommand /usr/bin/env PATH=/bin:/usr/bin:/bin:/usr/sbin:/sbin /bin/gcloud compute start-iap-tunnel nixscratch-exp 22 --listen-on-stdin --project=proj --zone=europe-west6-b"} {
 		if !strings.Contains(string(frag), want) {
 			t.Errorf("fragment lacks %q", want)
 		}

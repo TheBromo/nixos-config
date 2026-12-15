@@ -5,7 +5,7 @@ repository's headless Home Manager profile.
 
 ```sh
 scratch up experiment     # create, or resume/reconcile, "experiment"
-rex -S scratch-experiment # the VM as a Rex host (also in the Rex app)
+rex -S scratch-experiment new   # a session on the VM; or pick the host in the Rex app
 ssh scratch-experiment    # SSH alias through IAP
 scratch list              # local records next to the labeled VMs in the project
 scratch down experiment   # delete the VM, its boot disk and local access
@@ -179,6 +179,7 @@ to the live VM status.
 | `list` shows `no local record` | A labeled VM this machine has no state for (another operator or machine, or deleted state). Check it, then delete it with `gcloud compute instances delete`. |
 | `down` failed, phase `destroying` | Cloud deletion failed (e.g. deletion protection was turned on); state and SSH access are intact. Fix the cause, run `down` again. |
 | `the VM is deleted, but local cleanup failed` | Phase `cleanup-pending`: only local files or the Rex host are left. Fix the cause (shown), run `down` again; `up` refuses until then. |
+| The Rex app cannot reach the host, CLI can | The app starts ssh without the login PATH. The alias sets PATH for its ProxyCommand itself; run `scratch up NAME` to rewrite an alias from an older scratch. Check with `env -i HOME=$HOME ssh scratch-NAME true`. |
 | `rex is not on PATH` | Install the Rex app, which provides the `rex` command. |
 
 To look inside a guest: `ssh scratch-NAME`, then `journalctl --user -u rex`,
