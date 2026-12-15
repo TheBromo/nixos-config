@@ -52,11 +52,14 @@ func findRexHost(hosts []RexHost, label string) (RexHost, bool) {
 	return RexHost{}, false
 }
 
-// ownsRexHost reports whether h is the host this instance registered: the
-// recorded ID, or (before an ID was recorded) exactly our single endpoint.
+// ownsRexHost reports whether h is the host for this instance: the recorded
+// ID, or exactly our single endpoint. The endpoint is the SSH alias scratch
+// manages, so a host reaching only it points at this VM whoever created it.
+// That covers the copy made in the Rex app, which has its own ID: the app
+// does not show hosts added with `rex hosts add`, so it must be added there.
 func ownsRexHost(inst state.Instance, h RexHost) bool {
-	if inst.Artifacts.RexHostID != "" {
-		return h.ID == inst.Artifacts.RexHostID
+	if inst.Artifacts.RexHostID != "" && h.ID == inst.Artifacts.RexHostID {
+		return true
 	}
 	return len(h.Endpoints) == 1 && h.Endpoints[0] == rexEndpoint(inst)
 }
@@ -133,7 +136,7 @@ func (s *Service) unregister(ctx context.Context, inst *state.Instance) error {
 	switch {
 	case !found:
 	case ownsRexHost(*inst, h):
-		s.say("removing Rex host %s", h.Label)
+		s.say("removing Rex host %s (if you added it in the Rex app, remove it there too)", h.Label)
 		if err := s.Rex.Remove(ctx, h.Label); err != nil {
 			return err
 		}

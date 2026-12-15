@@ -383,6 +383,31 @@ func TestForeignRexHostIsNeverTouched(t *testing.T) {
 	}
 }
 
+// The Rex app ignores hosts added with `rex hosts add`, so the operator adds
+// the same endpoint in the app, which stores it under a new ID.
+func TestRexHostReAddedInTheAppIsAdopted(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := context.Background()
+	if _, err := f.svc.Up(ctx, "exp", UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	f.rex.hosts = []RexHost{{ID: "host:from-app", Label: "scratch-exp", Endpoints: []string{"ssh://scratch-exp"}}}
+	inst, err := f.svc.Up(ctx, "exp", UpOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inst.Artifacts.RexHostID != "host:from-app" {
+		t.Fatalf("not adopted: %+v", inst.Artifacts)
+	}
+	if _, err := f.svc.Down(ctx, "exp"); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.rex.hosts) != 0 {
+		t.Fatalf("adopted host kept: %+v", f.rex.hosts)
+	}
+}
+
 func TestFailedRexProbeIsRetryable(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)

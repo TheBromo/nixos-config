@@ -324,7 +324,10 @@ func cmdUp(ctx context.Context, env *environment, args []string) error {
 	if inst.Source != nil {
 		fmt.Printf("deployed revision: %s\n", inst.Source.ID()) //nolint:errcheck // result
 	}
-	fmt.Printf("\nOn this Mac:\n  ssh %s\n  rex -S %s new    (or pick host %s in the Rex app)\nInside the VM, plain `rex new` uses its own server.\n", //nolint:errcheck // result
+	fmt.Printf("\nOn this Mac:\n  ssh %s\n  rex -S %s new\n"+ //nolint:errcheck // result
+		"Rex app: the app does not list hosts added from the command line. Add it once with\n"+
+		"  Add Remote Host… → ssh://%s\n"+
+		"Inside the VM, plain `rex new` uses its own server.\n",
 		inst.SSHAlias, inst.SSHAlias, inst.SSHAlias)
 	return nil
 }

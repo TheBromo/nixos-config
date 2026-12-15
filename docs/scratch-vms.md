@@ -5,7 +5,7 @@ repository's headless Home Manager profile.
 
 ```sh
 scratch up experiment     # create, or resume/reconcile, "experiment"
-rex -S scratch-experiment new   # from the Mac: a session on the VM (or pick the host in the Rex app)
+rex -S scratch-experiment new   # from the Mac: a session on the VM
 rex new                         # inside the VM (after ssh): its own Rex server
 ssh scratch-experiment    # SSH alias through IAP
 scratch list              # local records next to the labeled VMs in the project
@@ -61,11 +61,20 @@ again on its own. Rex uses SSH as its only transport; no Rex port is exposed.
 
 ### Rex registration
 
-The Rex host is owned by its ID, recorded at creation. Every `up` reconciles
-it without touching the guest: a host removed in Rex is added again, an edited
-endpoint is reset. A host with the same label (Rex ignores case) that scratch
-did not create is never edited or removed; `up` stops and says so, and `down`
-leaves it alone.
+The Rex host belongs to scratch if it has the recorded ID or its only
+endpoint is `ssh://scratch-NAME`, the alias scratch manages. Every `up`
+reconciles it without touching the guest: a host removed in Rex is added
+again, an edited endpoint is reset. A host with the same label (Rex ignores
+case) that matches neither is never edited or removed; `up` stops and says so,
+and `down` leaves it alone.
+
+The Rex Mac app does not show hosts added with `rex hosts add` (a known Rex
+limitation, deferred upstream): it lists only hosts added in the app, kept in
+its own preferences and read at launch. To use a VM from the app, add it once
+with **Add Remote Host…** and the address `ssh://scratch-NAME`. scratch
+adopts that copy, since it reaches only the alias. `down` removes the host from
+the Rex home, but the app keeps its own entry; remove it under Settings →
+Remote Hosts.
 
 Host labels sync through the Rex home, so other devices list `scratch-NAME`.
 Only this machine can reach it: the SSH alias, key and IAP credentials are
@@ -111,7 +120,7 @@ variables `SCRATCH_PROJECT`, `SCRATCH_ZONE`, `SCRATCH_MACHINE_TYPE`,
    state: exactly the VM this record created, never anything matched by name.
 2. Confirms through the API that the VM (by immutable ID) and its boot disk are
    gone. Only then is the record marked `cleanup-pending`.
-3. Removes the Rex host (only if it is the recorded one), then the SSH alias,
+3. Removes the Rex host (only if it belongs to scratch), then the SSH alias,
    pinned host keys, the instance's SSH identity and, in OS Login mode, the key
    on the OS Login profile.
 4. Deletes the local record.
@@ -180,6 +189,7 @@ to the live VM status.
 | `list` shows `no local record` | A labeled VM this machine has no state for (another operator or machine, or deleted state). Check it, then delete it with `gcloud compute instances delete`. |
 | `down` failed, phase `destroying` | Cloud deletion failed (e.g. deletion protection was turned on); state and SSH access are intact. Fix the cause, run `down` again. |
 | `the VM is deleted, but local cleanup failed` | Phase `cleanup-pending`: only local files or the Rex host are left. Fix the cause (shown), run `down` again; `up` refuses until then. |
+| `scratch-NAME` missing from the Rex app | The app ignores hosts added from the command line. Add it with Add Remote Host… → `ssh://scratch-NAME`. |
 | The Rex app cannot reach the host, CLI can | The app starts ssh without the login PATH. The alias sets PATH for its ProxyCommand itself; run `scratch up NAME` to rewrite an alias from an older scratch. Check with `env -i HOME=$HOME ssh scratch-NAME true`. |
 | Inside the VM: `rex -S scratch-NAME ...` fails with `lookup scratch-NAME ... server misbehaving` | `scratch-NAME` is a Rex host on the Mac, unknown on the VM. Inside the VM use `rex new` / `rex ls` without `-S`. |
 | `rex is not on PATH` | Install the Rex app, which provides the `rex` command. |
