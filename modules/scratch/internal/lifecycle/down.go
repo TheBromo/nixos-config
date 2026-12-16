@@ -40,6 +40,9 @@ func (s *Service) Down(ctx context.Context, name string) (DownResult, error) {
 	if !exists {
 		return DownResult{Found: false}, nil
 	}
+	if inst.Attached {
+		return DownResult{Found: true}, fmt.Errorf("%s is %w; `scratch detach %s` removes the access here, the creating machine deletes the VM", name, ErrAttached, name)
+	}
 
 	if inst.Phase != state.PhaseCleanupPending {
 		if err := s.destroy(ctx, &inst); err != nil {

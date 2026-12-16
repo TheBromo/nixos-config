@@ -86,9 +86,14 @@ func (s Spec) Region() string {
 // Artifacts are the local and remote things this instance owns besides the
 // cloud resources in its OpenTofu state.
 type Artifacts struct {
-	SSHConfig    string `json:"ssh_config,omitempty"`
-	KnownHosts   string `json:"known_hosts,omitempty"`
+	SSHConfig  string `json:"ssh_config,omitempty"`
+	KnownHosts string `json:"known_hosts,omitempty"`
+	// IdentityFile is what ssh's IdentityFile names: the private key file,
+	// or for a key-store identity its public half.
 	IdentityFile string `json:"identity_file,omitempty"`
+	// KeyVault and KeyItem locate a key-store (1Password) identity.
+	KeyVault string `json:"key_vault,omitempty"`
+	KeyItem  string `json:"key_item,omitempty"`
 	// OSLoginKey is the fingerprint of the key added to the operator's OS
 	// Login profile, only in AccountOSLogin mode.
 	OSLoginKey string `json:"oslogin_key,omitempty"`
@@ -115,8 +120,11 @@ type Instance struct {
 	Generation string `json:"generation"`
 	InstanceID string `json:"instance_id,omitempty"`
 	// BootDisk is the self link of the auto-deleting boot disk.
-	BootDisk  string    `json:"boot_disk,omitempty"`
-	Account   Account   `json:"account"`
+	BootDisk string  `json:"boot_disk,omitempty"`
+	Account  Account `json:"account"`
+	// Attached marks a VM created on another machine: this record holds
+	// only local access (SSH alias, Rex host) and never changes the VM.
+	Attached  bool      `json:"attached,omitempty"`
 	Artifacts Artifacts `json:"artifacts"`
 	// Source is the configuration deployed by the bootstrap.
 	Source *Source `json:"source,omitempty"`

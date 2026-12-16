@@ -71,6 +71,20 @@ type Owned struct {
 	Name, Zone, ID, Status, ScratchName, Owner string
 }
 
+// Remote is a scratch VM as the cloud describes it, for attaching to one
+// created elsewhere.
+type Remote struct {
+	Owned
+	Project     string
+	MachineType string
+	Generation  string
+	BootDisk    string
+	// OSLogin is the VM's enable-oslogin metadata.
+	OSLogin bool
+	// SSHKeys are the VM's ssh-keys metadata entries, "user:key".
+	SSHKeys []string
+}
+
 // Applied is the result of applying the instance configuration.
 type Applied struct {
 	InstanceID string
@@ -100,6 +114,11 @@ type Cloud interface {
 	DestroyInstance(ctx context.Context, dir string) error
 	// ListOwned lists VMs carrying the scratch labels.
 	ListOwned(ctx context.Context, project string) ([]Owned, error)
+	// Describe finds the scratch VM named name (by its labels and instance
+	// name) in any zone of project.
+	Describe(ctx context.Context, project, name string) (Remote, error)
+	// OSLoginKeys lists the public keys on the operator's OS Login profile.
+	OSLoginKeys(ctx context.Context, project string) ([]string, error)
 }
 
 // InstanceInput is everything the instance configuration needs.
@@ -121,7 +140,11 @@ type Access interface {
 	Configure(ctx context.Context, inst *state.Instance, hostKeys []string) error
 	// Reachable runs a trivial command over SSH once.
 	Reachable(ctx context.Context, inst state.Instance) error
-	// Remove deletes every local and OS Login artifact of the instance.
+	// AttachKey adopts the shared identity whose public key is one of
+	// authorized, for a VM created on another machine.
+	AttachKey(ctx context.Context, inst *state.Instance, authorized []string) error
+	// Remove deletes every local and OS Login artifact of the instance,
+	// and its key-store identity unless the instance is attached.
 	Remove(ctx context.Context, inst *state.Instance) error
 }
 
@@ -163,6 +186,10 @@ var (
 	ErrLocalCleanup    = errors.New("the VM is deleted, but local cleanup failed")
 	ErrNoState         = errors.New("no local OpenTofu state for this instance")
 	ErrNotReady        = errors.New("not ready")
+	ErrAttached        = errors.New("attached here; it was created on another machine")
+	ErrNotAttached     = errors.New("created on this machine, not attached")
+	ErrNoRemote        = errors.New("no scratch VM with this name")
+	ErrKeyNotShared    = errors.New("the VM's SSH key is not in the key store")
 )
 
 var phaseRank = map[state.Phase]int{

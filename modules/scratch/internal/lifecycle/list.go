@@ -17,8 +17,10 @@ type Row struct {
 	SSHAlias  string `json:"ssh_alias,omitempty"`
 	LastError string `json:"last_error,omitempty"`
 	// Untracked marks a labeled VM without a local record; Owner says whose.
-	Untracked bool   `json:"untracked,omitempty"`
-	Owner     string `json:"owner,omitempty"`
+	Untracked bool `json:"untracked,omitempty"`
+	// Attached marks a VM created on another machine.
+	Attached bool   `json:"attached,omitempty"`
+	Owner    string `json:"owner,omitempty"`
 }
 
 // Cloud status spellings beyond the GCE ones.
@@ -43,7 +45,7 @@ func (s *Service) List(ctx context.Context) ([]Row, error) {
 	for _, inst := range insts {
 		row := Row{
 			Name: inst.Name, Phase: inst.Phase, Zone: inst.Spec.Zone, Instance: inst.InstanceName,
-			SSHAlias: inst.SSHAlias, LastError: inst.LastError, Cloud: CloudUnknown,
+			SSHAlias: inst.SSHAlias, LastError: inst.LastError, Cloud: CloudUnknown, Attached: inst.Attached,
 		}
 		if cloudErr == nil && inst.Spec.Project == s.Defaults.Project {
 			if o, ok := byID[inst.InstanceID]; ok && inst.InstanceID != "" {

@@ -66,6 +66,9 @@ func (s *Service) prepare(ctx context.Context, name string, opts UpOptions) (sta
 	if err != nil {
 		return inst, Policy{}, err
 	}
+	if exists && inst.Attached {
+		return inst, Policy{}, fmt.Errorf("%s is %w; `scratch attach %s` refreshes the access, the creating machine runs `up`", name, ErrAttached, name)
+	}
 	if exists && inst.Phase == state.PhaseCleanupPending {
 		return inst, Policy{}, fmt.Errorf("%w; run `scratch down %s` first", ErrTeardownPending, name)
 	}

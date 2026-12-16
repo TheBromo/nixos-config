@@ -57,6 +57,9 @@
 
       # `scratch auth` reads the GitHub token it hands to VMs from 1Password.
       programs.zsh.sessionVariables.SCRATCH_GITHUB_TOKEN_COMMAND = "op read op://Personal/scratch-github/credential";
+      # VM SSH keys live in 1Password, so both Macs can reach a VM
+      # (`scratch attach`). Personal is a vault the SSH agent serves by default.
+      programs.zsh.sessionVariables.SCRATCH_SSH_VAULT = "Personal";
 
       worktrees.directory = lib.mkDefault "/Volumes/Development/Worktrees";
 

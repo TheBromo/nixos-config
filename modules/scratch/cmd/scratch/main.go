@@ -4,6 +4,8 @@
 //	scratch down NAME   delete NAME and everything it owns
 //	scratch list        local records next to the labeled VMs in the project
 //	scratch auth NAME   log gh on NAME in to GitHub with a token from this Mac
+//	scratch attach NAME SSH and Rex access to NAME, created on another Mac
+//	scratch detach NAME remove that access again
 //
 // See docs/scratch-vms.md.
 package main
@@ -21,6 +23,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"syscall"
 	"text/tabwriter"
@@ -30,6 +33,7 @@ import (
 	"github.com/thebromo/nixos-config/scratch/internal/gcp"
 	"github.com/thebromo/nixos-config/scratch/internal/guest"
 	"github.com/thebromo/nixos-config/scratch/internal/lifecycle"
+	"github.com/thebromo/nixos-config/scratch/internal/onepassword"
 	"github.com/thebromo/nixos-config/scratch/internal/rexhost"
 	"github.com/thebromo/nixos-config/scratch/internal/run"
 	"github.com/thebromo/nixos-config/scratch/internal/secret"
@@ -52,12 +56,14 @@ var commands = []command{
 	{"down", "NAME", "delete NAME, its disk and its local access", cmdDown},
 	{"list", "[--json]", "list scratch VMs", cmdList},
 	{"auth", "NAME [flags]", "give NAME's gh and git a fresh GitHub token from this Mac", cmdAuth},
+	{"attach", "NAME [flags]", "use NAME, created on another Mac, from this one (key from 1Password)", cmdAttach},
+	{"detach", "NAME", "remove this Mac's access to an attached NAME; the VM stays", cmdDetach},
 }
 
 func usage(w io.Writer) {
 	fmt.Fprintln(w, "usage: scratch COMMAND ...") //nolint:errcheck // usage output
 	for _, c := range commands {
-		fmt.Fprintf(w, "  scratch %-5s %-14s %s\n", c.name, c.args, c.summary) //nolint:errcheck // usage output
+		fmt.Fprintf(w, "  scratch %-6s %-13s %s\n", c.name, c.args, c.summary) //nolint:errcheck // usage output
 	}
 }
 
@@ -105,6 +111,10 @@ type environment struct {
 	gcloud   string
 	// repo is the nixos-config checkout deployed to the guests.
 	repo string
+	// vault is the 1Password vault for new SSH keys; empty keeps key files.
+	vault string
+	// agent is the 1Password SSH agent socket.
+	agent string
 }
 
 func newEnvironment() (*environment, error) {
@@ -128,6 +138,8 @@ func newEnvironment() (*environment, error) {
 		return nil, err
 	}
 	return &environment{
+		vault:  os.Getenv(vaultVar),
+		agent:  envOr("SCRATCH_SSH_AGENT", defaultAgent(home)),
 		repo:   findRepo(home),
 		home:   home,
 		store:  state.Store{Root: root},
@@ -143,6 +155,17 @@ func newEnvironment() (*environment, error) {
 			User:         envOr("SCRATCH_USER", "manuel"),
 		},
 	}, nil
+}
+
+// vaultVar names the 1Password vault for the VMs' SSH keys.
+const vaultVar = "SCRATCH_SSH_VAULT"
+
+// defaultAgent is where the 1Password app puts its SSH agent socket.
+func defaultAgent(home string) string {
+	if runtime.GOOS == "darwin" {
+		return filepath.Join(home, "Library", "Group Containers", "2BUA8C4S2C.com.1password", "t", "agent.sock")
+	}
+	return filepath.Join(home, ".1password", "agent.sock")
 }
 
 // findRepo is SCRATCH_REPO, the enclosing checkout, or the usual location.
@@ -224,6 +247,14 @@ func (env *environment) open(name, op string) (*operation, error) {
 		SSH: sshBin, SSHKeygen: keygen,
 		// Not os.TempDir(): macOS paths there overflow the socket path limit.
 		ControlDir: filepath.Join("/tmp", "scratch-"+strconv.Itoa(os.Getuid())),
+		Vault:      env.vault, Agent: env.agent,
+	}
+	// Without op, recorded 1Password keys still work through the agent; only
+	// creating, attaching and deleting need it.
+	if opBin, err := exec.LookPath("op"); err == nil {
+		acc.Keys = onepassword.Op{Runner: runner, Op: opBin}
+	} else if env.vault != "" {
+		return nil, fmt.Errorf("%s is set but op is not on PATH: %w", vaultVar, err)
 	}
 	gitBin, err := exec.LookPath("git")
 	if err != nil {
@@ -350,6 +381,66 @@ func cmdUp(ctx context.Context, env *environment, args []string) error {
 		"Inside the VM, plain `rex new` uses its own server.\n"+
 		"Replace the VM's GitHub token: scratch auth %s\n",
 		inst.SSHAlias, inst.SSHAlias, inst.SSHAlias, name)
+	if inst.Artifacts.KeyItem != "" {
+		fmt.Printf("From another Mac signed in to 1Password vault %s: scratch attach %s\n", inst.Artifacts.KeyVault, name) //nolint:errcheck // result
+	}
+	return nil
+}
+
+func cmdAttach(ctx context.Context, env *environment, args []string) error {
+	fs := flag.NewFlagSet("attach", flag.ContinueOnError)
+	project := fs.String("project", "", "GCP project (default "+env.defaults.Project+")")
+	fs.Usage = func() {
+		fmt.Fprintf(fs.Output(), "usage: scratch attach NAME [flags]\n\n"+ //nolint:errcheck // usage output
+			"Finds NAME in the project, takes its SSH key from 1Password vault $%s,\n"+
+			"pins its host keys and adds the SSH alias and Rex host on this Mac.\n"+
+			"The VM is not changed; the Mac that created it keeps managing it.\n\n", vaultVar)
+		fs.PrintDefaults()
+	}
+	name, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	op, err := env.open(name, "attach")
+	if err != nil {
+		return err
+	}
+	defer op.close()
+	start := time.Now()
+	inst, err := op.svc.Attach(ctx, name, *project)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "\nscratch attach %s failed: %v\n  log: %s\n", name, err, op.logPath) //nolint:errcheck // report
+		return errors.New("failed")
+	}
+	fmt.Printf("\n%s is attached after %s\n\n  ssh %s\n  rex -S %s new\n"+ //nolint:errcheck // result
+		"Rex app: Add Remote Host… → ssh://%s\n"+
+		"Remove this Mac's access: scratch detach %s\n",
+		name, time.Since(start).Round(time.Second), inst.SSHAlias, inst.SSHAlias, inst.SSHAlias, name)
+	return nil
+}
+
+func cmdDetach(ctx context.Context, env *environment, args []string) error {
+	fs := flag.NewFlagSet("detach", flag.ContinueOnError)
+	fs.Usage = func() { fmt.Fprintln(fs.Output(), "usage: scratch detach NAME") } //nolint:errcheck // usage output
+	name, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	op, err := env.open(name, "detach")
+	if err != nil {
+		return err
+	}
+	defer op.close()
+	res, err := op.svc.Detach(ctx, name)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "\nscratch detach %s failed: %v\n  log: %s\n", name, err, op.logPath) //nolint:errcheck // report
+		return errors.New("failed")
+	}
+	if !res.Found {
+		fmt.Printf("%s: not attached here\n", name) //nolint:errcheck // result
+		return nil
+	}
+	fmt.Printf("%s detached; the VM keeps running\n", name) //nolint:errcheck // result
 	return nil
 }
 
@@ -446,6 +537,9 @@ func cmdList(ctx context.Context, env *environment, args []string) error {
 		fmt.Fprintln(tw, "NAME\tPHASE\tCLOUD\tZONE\tINSTANCE\tNOTE") //nolint:errcheck // table
 		for _, r := range rows {
 			note := r.LastError
+			if r.Attached && note == "" {
+				note = "attached (created on another Mac)"
+			}
 			if r.Untracked {
 				note = "no local record (owner " + r.Owner + ")"
 			}

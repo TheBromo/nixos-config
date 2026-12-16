@@ -31,6 +31,8 @@ type fakeVM struct {
 	id     string
 	labels map[string]string
 	disk   bool
+	// sshKeys is the ssh-keys metadata.
+	sshKeys []string
 }
 
 func newFakeCloud() *fakeCloud {
@@ -77,6 +79,7 @@ func (c *fakeCloud) ApplyInstance(_ context.Context, dir string, in InstanceInpu
 		vm = fakeVM{id: itoa(c.nextID), disk: true}
 	}
 	vm.labels = in.Labels
+	vm.sshKeys = []string{in.Instance.Account.User + ":" + in.PublicKey}
 	c.vms[name] = vm
 	return Applied{InstanceID: vm.id, BootDisk: "disks/" + name}, nil
 }
@@ -109,17 +112,48 @@ func (c *fakeCloud) ListOwned(context.Context, string) ([]Owned, error) {
 	return out, nil
 }
 
+func (c *fakeCloud) Describe(_ context.Context, project, name string) (Remote, error) {
+	vm, ok := c.vms[InstancePrefix+name]
+	if !ok || vm.labels[LabelName] != name {
+		return Remote{}, ErrNoRemote
+	}
+	return Remote{
+		Owned:   Owned{Name: InstancePrefix + name, Zone: "europe-west6-b", ID: vm.id, Status: "RUNNING", ScratchName: name, Owner: vm.labels[LabelOwner]},
+		Project: project, MachineType: "e2-standard-4", Generation: vm.labels[LabelGeneration],
+		BootDisk: "disks/" + InstancePrefix + name, SSHKeys: vm.sshKeys,
+	}, nil
+}
+
+func (c *fakeCloud) OSLoginKeys(context.Context, string) ([]string, error) { return nil, nil }
+
 func itoa(n int) string { return strconv.Itoa(n) }
 
 type fakeAccess struct {
 	configured map[string]bool
 	removeErr  error
 	reachable  bool
+	// vault is the public keys in the shared key store; deleted lists the
+	// keys Remove deleted from it.
+	vault   []string
+	deleted []string
 }
 
 func (a *fakeAccess) EnsureKey(_ context.Context, inst *state.Instance) (string, error) {
 	inst.Artifacts.IdentityFile = "/keys/" + inst.Name
 	return "ssh-ed25519 KEY", nil
+}
+
+func (a *fakeAccess) AttachKey(_ context.Context, inst *state.Instance, authorized []string) error {
+	for _, k := range a.vault {
+		for _, want := range authorized {
+			if k == want {
+				inst.Artifacts.IdentityFile = "/keys/" + inst.Name + ".pub"
+				inst.Artifacts.KeyItem = k
+				return nil
+			}
+		}
+	}
+	return ErrKeyNotShared
 }
 
 func (a *fakeAccess) Authorize(context.Context, *state.Instance, string) error { return nil }
@@ -142,6 +176,9 @@ func (a *fakeAccess) Remove(_ context.Context, inst *state.Instance) error {
 		return a.removeErr
 	}
 	delete(a.configured, inst.Name)
+	if inst.Artifacts.KeyItem != "" && !inst.Attached {
+		a.deleted = append(a.deleted, inst.Artifacts.KeyItem)
+	}
 	inst.Artifacts = state.Artifacts{}
 	return nil
 }

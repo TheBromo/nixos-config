@@ -160,15 +160,25 @@ func redact(raw string) string {
 }
 
 type instanceResource struct {
-	ID       string            `json:"id"`
-	Name     string            `json:"name"`
-	Zone     string            `json:"zone"`
-	Status   string            `json:"status"`
-	Labels   map[string]string `json:"labels"`
-	SelfLink string            `json:"selfLink"`
-	Disks    []struct {
+	ID          string            `json:"id"`
+	Name        string            `json:"name"`
+	Zone        string            `json:"zone"`
+	Status      string            `json:"status"`
+	Labels      map[string]string `json:"labels"`
+	SelfLink    string            `json:"selfLink"`
+	MachineType string            `json:"machineType"`
+	Disks       []struct {
 		Source string `json:"source"`
+		Boot   bool   `json:"boot"`
 	} `json:"disks"`
+	Metadata struct {
+		Items []metadataItem `json:"items"`
+	} `json:"metadata"`
+}
+
+type metadataItem struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
 }
 
 func (a api) instance(ctx context.Context, project, zone, name string) (instanceResource, error) {
@@ -238,10 +248,7 @@ func (a api) regionQuotas(ctx context.Context, project, region string) ([]quota,
 
 type projectResource struct {
 	CommonInstanceMetadata struct {
-		Items []struct {
-			Key   string `json:"key"`
-			Value string `json:"value"`
-		} `json:"items"`
+		Items []metadataItem `json:"items"`
 	} `json:"commonInstanceMetadata"`
 }
 

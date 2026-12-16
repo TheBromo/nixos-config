@@ -11,6 +11,8 @@ ssh scratch-experiment    # SSH alias through IAP
 scratch list              # local records next to the labeled VMs in the project
 scratch auth experiment   # give gh and git on the VM a GitHub token from this Mac
 scratch down experiment   # delete the VM, its boot disk and local access
+scratch attach experiment # on another Mac: SSH and Rex access to the same VM
+scratch detach experiment # remove that Mac's access; the VM stays
 ```
 
 `scratch` is installed by `homeModules.scratch` (on `manuel-darwin`) and is
@@ -160,8 +162,8 @@ variables `SCRATCH_PROJECT`, `SCRATCH_ZONE`, `SCRATCH_MACHINE_TYPE`,
 2. Confirms through the API that the VM (by immutable ID) and its boot disk are
    gone. Only then is the record marked `cleanup-pending`.
 3. Removes the Rex host (only if it belongs to scratch), then the SSH alias,
-   pinned host keys, the instance's SSH identity and, in OS Login mode, the key
-   on the OS Login profile.
+   pinned host keys, the instance's SSH identity (its 1Password item too) and,
+   in OS Login mode, the key on the OS Login profile.
 4. Deletes the local record.
 
 If step 1 or 2 fails, everything is kept, including SSH access, and `down` (or
@@ -175,7 +177,8 @@ succeeds and does nothing. The shared network is never removed by `down`.
 ~/.local/state/scratch/
   NAME/instance.json      phase, cloud identity, owned artifacts, history
   NAME/tofu/              OpenTofu configuration, variables and state
-  NAME/id_ed25519         the instance's own SSH identity
+  NAME/id_ed25519         the instance's own SSH identity (only without 1Password)
+  NAME/id_ed25519.pub     its public half
   NAME/known_hosts        host keys pinned from the Compute API
   NAME/source.tar.gz      the snapshot being deployed
   _foundation/            the shared network, same structure
@@ -189,7 +192,41 @@ If `~/.ssh/config` is managed by Home Manager (a symlink), add that line there
 instead (`programs.ssh.includes`); `up` stops and says so.
 
 State is local to the machine that ran `up`. A second machine sees the VMs in
-`scratch list` (from labels) but cannot manage them.
+`scratch list` (from labels); with the key in 1Password it can attach to them
+(see below), but only the creating machine can `up --update` or `down` them.
+
+### SSH key in 1Password and `scratch attach`
+
+With `SCRATCH_SSH_VAULT` set (on `manuel-darwin`: `Personal`), `up` creates the
+VM's SSH key as an SSH Key item `scratch-NAME`, tagged `scratch`, in that
+vault. 1Password generates it, so the private half is never on disk; only
+`NAME/id_ed25519.pub` is, and the SSH alias names it with `IdentitiesOnly yes`
+and sets `IdentityAgent` to the 1Password SSH agent, so ssh asks the agent for
+that one key. The first connection after 1Password locks asks for Touch ID;
+the Rex app's connections too. An existing VM with a key file gets a 1Password
+key on its next `up`: the apply replaces the key in its metadata and the file
+is deleted. `down` deletes the item with the VM.
+
+The 1Password SSH agent must be on (Settings → Developer → "Use the SSH
+agent") and serves keys from the Personal/Private vault by default; for
+another vault, list it in `~/.config/1Password/ssh/agent.toml`.
+
+On another Mac signed in to the same vault:
+
+```sh
+scratch attach experiment   # finds the VM, adopts its key, pins host keys, adds ssh alias + Rex host
+ssh scratch-experiment
+scratch detach experiment   # removes only that Mac's alias, host keys and Rex host
+```
+
+`attach` finds the VM by its scratch labels and instance name in the default
+project (`--project` for another), and adopts the `scratch-NAME` item whose
+public key is the one the VM actually accepts (its `ssh-keys` metadata, or the
+OS Login profile). It reads the cloud but never changes it: no OpenTofu state,
+no metadata edits. The attached Mac's record is marked `attached`; `up` and
+`down` refuse it, `auth` works, and `detach` removes the local access, also
+after the VM is gone. Run `attach` again after the creating Mac recreated the
+VM (`--replace`, or it was deleted outside scratch).
 
 ## Credentials
 
@@ -197,8 +234,9 @@ OpenTofu gets a short-lived token from `gcloud auth print-access-token` through
 `GOOGLE_OAUTH_ACCESS_TOKEN` for each run; no application-default credentials
 are needed, and the token is never written to state, logs or metadata. Only the
 instance's public key goes into instance metadata. The SSH alias sets
-`IdentityAgent none`, `IdentitiesOnly yes` and `ForwardAgent no`, so the
-operator's own keys and agent are never offered to the VM. If gcloud's login
+`IdentitiesOnly yes` and `ForwardAgent no`, and `IdentityAgent none` (or the
+1Password agent, for the VM's own key only), so the operator's other keys and
+agent are never offered to the VM. If gcloud's login
 has expired, `up` fails before creating anything; run `gcloud auth login`.
 
 ### GitHub token
@@ -266,6 +304,9 @@ to the live VM status.
 | `missing IAM permissions` | The listed permissions are needed on the project; nothing was created. |
 | `not enough CPU quota` | Pick another `--zone` or `--machine-type`, or free quota. |
 | `SSH ... not ready` | IAP or the guest is slow or broken; `scratch up NAME` retries, the log has the SSH error. |
+| `ssh scratch-NAME`: `Permission denied (publickey)` with a 1Password key | The 1Password SSH agent is off or locked, or the item is not in a vault it serves; `SSH_AUTH_SOCK="$HOME/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock" ssh-add -l` should list `scratch-NAME`. |
+| `attach`: `the VM's SSH key is not in the key store` | The VM still uses a key file; run `scratch up NAME` once on the creating Mac (with `SCRATCH_SSH_VAULT` set) to move it to 1Password. |
+| `up`/`down`: `attached here` | This Mac only attached to the VM; `scratch detach NAME` here, `up`/`down` on the creating Mac. |
 | `bootstrap step X` failed | `scratch up NAME` resumes at X on the same VM. Logs on the guest side are in the operation log. |
 | `a Rex host with this label exists` | Somebody else's host is called `scratch-NAME`; rename or remove it in Rex, then `up` again. |
 | `applying would delete or replace the existing VM` | The configuration changed in a way that replaces the VM; `--replace` allows it, `down`+`up` is the clean way. |
@@ -324,8 +365,9 @@ downloads) are free; outbound traffic is negligible for terminal use.
 
 ## Limitations
 
-- State is local: other machines cannot manage or connect to a VM (see Local
-  state). A GCS backend and `scratch attach` would lift this.
+- State is local: other machines can attach to a VM (with the key in
+  1Password) but not update or delete it (see Local state). A GCS backend
+  would lift this.
 - There is no automatic expiry; a forgotten VM costs money until `down`.
 - Agents are installed but not logged in. The only credential scratch hands
   over is the GitHub token you configure.

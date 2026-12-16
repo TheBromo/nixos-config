@@ -295,6 +295,87 @@ func (c *Cloud) ListOwned(ctx context.Context, project string) ([]lifecycle.Owne
 	return out, nil
 }
 
+// Describe implements lifecycle.Cloud. The VM must carry the scratch labels
+// for name and have the matching instance name; anything else is not ours.
+func (c *Cloud) Describe(ctx context.Context, project, name string) (lifecycle.Remote, error) {
+	rs, err := c.api().listOwned(ctx, project, lifecycle.LabelName)
+	if err != nil {
+		return lifecycle.Remote{}, err
+	}
+	var found []instanceResource
+	for _, r := range rs {
+		if r.Labels[lifecycle.LabelManagedBy] == lifecycle.ManagedByValue && r.Labels[lifecycle.LabelName] == name &&
+			r.Name == lifecycle.InstancePrefix+name {
+			found = append(found, r)
+		}
+	}
+	switch len(found) {
+	case 0:
+		return lifecycle.Remote{}, fmt.Errorf("%w in %s: %s", lifecycle.ErrNoRemote, project, name)
+	case 1:
+	default:
+		var zones []string
+		for _, r := range found {
+			zones = append(zones, path.Base(r.Zone))
+		}
+		return lifecycle.Remote{}, fmt.Errorf("%s exists in several zones of %s (%s)", name, project, strings.Join(zones, ", "))
+	}
+	r := found[0]
+	remote := lifecycle.Remote{
+		Owned: lifecycle.Owned{
+			Name: r.Name, Zone: path.Base(r.Zone), ID: r.ID, Status: r.Status,
+			ScratchName: name, Owner: r.Labels[lifecycle.LabelOwner],
+		},
+		Project:     project,
+		MachineType: path.Base(r.MachineType),
+		Generation:  r.Labels[lifecycle.LabelGeneration],
+	}
+	for _, d := range r.Disks {
+		if d.Boot {
+			remote.BootDisk = d.Source
+		}
+	}
+	readAccessMetadata(&remote, r.Metadata.Items)
+	return remote, nil
+}
+
+// readAccessMetadata copies the login settings attach needs.
+func readAccessMetadata(remote *lifecycle.Remote, items []metadataItem) {
+	for _, item := range items {
+		switch item.Key {
+		case "enable-oslogin":
+			remote.OSLogin = strings.EqualFold(item.Value, "true")
+		case "ssh-keys":
+			for _, line := range strings.Split(item.Value, "\n") {
+				if line = strings.TrimSpace(line); line != "" {
+					remote.SSHKeys = append(remote.SSHKeys, line)
+				}
+			}
+		}
+	}
+}
+
+// OSLoginKeys implements lifecycle.Cloud.
+func (c *Cloud) OSLoginKeys(ctx context.Context, project string) ([]string, error) {
+	out, err := c.Runner.Run(ctx, run.Command{Name: c.Gcloud, Args: []string{"compute", "os-login", "describe-profile", "--project", project, "--format=json"}, Quiet: true})
+	if err != nil {
+		return nil, fmt.Errorf("reading the OS Login profile: %w", err)
+	}
+	var profile struct {
+		SSHPublicKeys map[string]struct {
+			Key string `json:"key"`
+		} `json:"sshPublicKeys"`
+	}
+	if err := json.Unmarshal(out, &profile); err != nil {
+		return nil, fmt.Errorf("decoding the OS Login profile: %w", err)
+	}
+	var keys []string
+	for _, k := range profile.SSHPublicKeys {
+		keys = append(keys, k.Key)
+	}
+	return keys, nil
+}
+
 const (
 	varsFile = "scratch.tfvars.json"
 	planFile = "scratch.tfplan"
