@@ -22,9 +22,6 @@ const errSecItemNotFound = 44
 // CommandVar names the environment variable holding the token command.
 const CommandVar = "SCRATCH_GITHUB_TOKEN_COMMAND"
 
-// ErrNoToken means no token is stored for the hostname.
-var ErrNoToken = lifecycle.ErrNoToken
-
 // GitHub reads the token scratch hands to guests: from Command if set (run
 // with sh, SCRATCH_GITHUB_HOST in its environment, the token on stdout),
 // otherwise from the login keychain.
@@ -53,7 +50,7 @@ func (g GitHub) Token(ctx context.Context, hostname string) (string, error) {
 	var exit *run.ExitError
 	if g.Command == "" && errors.As(err, &exit) && exit.Code == errSecItemNotFound {
 		return "", fmt.Errorf("%w for %s in the keychain; store a fine-grained token with\n  security add-generic-password -U -s %s -a %s -w",
-			ErrNoToken, hostname, KeychainService, hostname)
+			lifecycle.ErrNoToken, hostname, KeychainService, hostname)
 	}
 	if err != nil {
 		return "", fmt.Errorf("reading the GitHub token: %w", err)
@@ -66,7 +63,7 @@ func (g GitHub) Token(ctx context.Context, hostname string) (string, error) {
 func Validate(raw string) (string, error) {
 	token := strings.TrimRight(raw, "\r\n")
 	if token == "" {
-		return "", ErrNoToken
+		return "", lifecycle.ErrNoToken
 	}
 	for _, r := range token {
 		if unicode.IsSpace(r) || !unicode.IsPrint(r) {

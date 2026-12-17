@@ -134,10 +134,6 @@ func (k *fakeKeys) Find(_ context.Context, vault, title string) ([]Key, error) {
 	return out, nil
 }
 
-func (k *fakeKeys) PublicKey(_ context.Context, _, id string) (string, error) {
-	return k.items[id].PublicKey, nil
-}
-
 func (k *fakeKeys) Delete(_ context.Context, _, id string) error {
 	k.deleted = append(k.deleted, id)
 	delete(k.items, id)
@@ -180,29 +176,6 @@ func TestVaultKeyKeepsOnlyThePublicHalfOnDisk(t *testing.T) {
 	}
 	if len(keys.deleted) != 1 || inst.Artifacts.KeyItem != "" {
 		t.Fatalf("deleted %v, artifacts %+v", keys.deleted, inst.Artifacts)
-	}
-}
-
-func TestVaultReplacesAnExistingKeyFile(t *testing.T) {
-	t.Parallel()
-	l, inst := newLocal(t)
-	priv := inst.Artifacts.IdentityFile
-	if err := writeFile(priv, []byte("PRIVATE")); err != nil {
-		t.Fatal(err)
-	}
-	if err := writeFile(priv+".pub", []byte("ssh-ed25519 OLD")); err != nil {
-		t.Fatal(err)
-	}
-	l.Keys, l.Vault = newFakeKeys(), "Personal"
-	pub, err := l.EnsureKey(context.Background(), &inst)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(priv); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("private key file still there: %v", err)
-	}
-	if onDisk, _ := os.ReadFile(priv + ".pub"); strings.TrimSpace(string(onDisk)) != pub {
-		t.Fatalf("public key file %q, want %q", onDisk, pub)
 	}
 }
 

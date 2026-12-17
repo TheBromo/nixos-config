@@ -54,14 +54,7 @@ const reposMissingExit = 3
 // LoginGitHub implements lifecycle.Workspace. The token travels on stdin
 // only: never in an argument, the environment or the operation log.
 func (g *SSH) LoginGitHub(ctx context.Context, inst state.Instance, hostname, token string) error {
-	body, err := scripts.ReadFile("scripts/github.sh")
-	if err != nil {
-		return err
-	}
-	cmd := g.Access.Command(inst, "sh -c "+quote(string(body))+" github.sh "+quote(hostname))
-	cmd.Stdin = strings.NewReader(token + "\n")
-	_, err = g.Runner.Run(ctx, cmd)
-	return err
+	return g.script(ctx, inst, "github.sh", "sh", strings.NewReader(token+"\n"), hostname)
 }
 
 // ReadProbe implements lifecycle.ProbeReader.
@@ -115,7 +108,8 @@ func (g *SSH) Run(ctx context.Context, inst state.Instance, step lifecycle.Step,
 }
 
 // script runs scripts/name with interp on the guest. Without input the
-// script itself is stdin; with input (an archive) it is passed inline.
+// script itself is stdin; with input (an archive, a token) it is passed
+// inline.
 func (g *SSH) script(ctx context.Context, inst state.Instance, name, interp string, input io.Reader, args ...string) error {
 	body, err := scripts.ReadFile("scripts/" + name)
 	if err != nil {

@@ -7,17 +7,14 @@ import (
 	"github.com/thebromo/nixos-config/scratch/internal/state"
 )
 
-// subnetCIDR gives the n-th region its own /24, so regions never overlap.
-func subnetCIDR(n int) string { return fmt.Sprintf("10.88.%d.0/24", n) }
-
-// freeCIDR is the first /24 no region uses.
+// freeCIDR is the first /24 no region uses, so regions never overlap.
 func freeCIDR(used map[string]string) string {
 	taken := map[string]bool{}
 	for _, c := range used {
 		taken[c] = true
 	}
 	for n := 0; ; n++ {
-		if c := subnetCIDR(n); !taken[c] {
+		if c := fmt.Sprintf("10.88.%d.0/24", n); !taken[c] {
 			return c
 		}
 	}

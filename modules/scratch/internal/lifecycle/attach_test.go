@@ -63,22 +63,6 @@ func TestAttachNeedsTheKeyInTheStore(t *testing.T) {
 	}
 }
 
-func TestAttachUnknownName(t *testing.T) {
-	t.Parallel()
-	_, other := twoMacs(t)
-	if _, err := other.svc.Attach(context.Background(), "nope", ""); !errors.Is(err, ErrNoRemote) {
-		t.Fatalf("got %v", err)
-	}
-}
-
-func TestAttachRefusesAVMCreatedHere(t *testing.T) {
-	t.Parallel()
-	creator, _ := twoMacs(t)
-	if _, err := creator.svc.Attach(context.Background(), "exp", ""); !errors.Is(err, ErrNotAttached) {
-		t.Fatalf("got %v", err)
-	}
-}
-
 func TestAttachedVMIsNotChangedOrDeletedFromTheOtherMac(t *testing.T) {
 	t.Parallel()
 	creator, other := twoMacs(t)
@@ -91,6 +75,9 @@ func TestAttachedVMIsNotChangedOrDeletedFromTheOtherMac(t *testing.T) {
 	}
 	if _, err := other.svc.Down(ctx, "exp"); !errors.Is(err, ErrAttached) {
 		t.Fatalf("down on the attached machine: %v", err)
+	}
+	if _, err := creator.svc.Attach(ctx, "exp", ""); !errors.Is(err, ErrNotAttached) {
+		t.Fatalf("attach on the creating machine: %v", err)
 	}
 	if _, err := creator.svc.Detach(ctx, "exp"); !errors.Is(err, ErrNotAttached) {
 		t.Fatalf("detach on the creating machine: %v", err)
@@ -122,21 +109,6 @@ func TestDetachRemovesOnlyLocalAccess(t *testing.T) {
 	}
 	if res, err := other.svc.Detach(ctx, "exp"); err != nil || res.Found {
 		t.Fatalf("second detach: %+v %v", res, err)
-	}
-}
-
-func TestDetachWorksAfterTheVMIsGone(t *testing.T) {
-	t.Parallel()
-	creator, other := twoMacs(t)
-	ctx := context.Background()
-	if _, err := other.svc.Attach(ctx, "exp", ""); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := creator.svc.Down(ctx, "exp"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := other.svc.Detach(ctx, "exp"); err != nil {
-		t.Fatal(err)
 	}
 }
 

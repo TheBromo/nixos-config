@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"testing"
 
@@ -101,7 +102,7 @@ func TestCaptureExcludesSecretsAndOutsideSymlinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{"docs/note.md", "flake.lock", "flake.nix", "modules/hosts/scratch/default.nix"}
-	if got := names(t, committed.Archive); !equal(got, want) {
+	if got := names(t, committed.Archive); !slices.Equal(got, want) {
 		t.Fatalf("committed archive: %v, want %v", got, want)
 	}
 	if committed.Source.Dirty || committed.Source.ID() != committed.Source.Revision[:12] {
@@ -113,7 +114,7 @@ func TestCaptureExcludesSecretsAndOutsideSymlinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	want = []string{"docs/note.md", "flake.lock", "flake.nix", "modules/hosts/scratch/default.nix", "new.nix"}
-	if got := names(t, local.Archive); !equal(got, want) {
+	if got := names(t, local.Archive); !slices.Equal(got, want) {
 		t.Fatalf("local archive: %v, want %v", got, want)
 	}
 	again, err := g.Capture(ctx, filepath.Join(dir, "l2.tar.gz"), true)
@@ -131,16 +132,4 @@ func TestCaptureRefusesOtherRepositories(t *testing.T) {
 	if _, err := g.Capture(context.Background(), filepath.Join(t.TempDir(), "a"), false); !errors.Is(err, ErrNotScratchRepo) {
 		t.Fatalf("got %v", err)
 	}
-}
-
-func equal(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
 }

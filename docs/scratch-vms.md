@@ -214,8 +214,8 @@ vault. 1Password generates it, so the private half is never on disk; only
 and sets `IdentityAgent` to the 1Password SSH agent, so ssh asks the agent for
 that one key. The first connection after 1Password locks asks for Touch ID;
 the Rex app's connections too. An existing VM with a key file gets a 1Password
-key on its next `up`: the apply replaces the key in its metadata and the file
-is deleted. `down` deletes the item with the VM.
+key on its next `up`: the apply replaces the key in its metadata; the unused
+key file goes with the state directory at `down`. `down` deletes the item with the VM.
 
 The 1Password SSH agent must be on (Settings → Developer → "Use the SSH
 agent") and serves keys from the Personal/Private vault by default; for

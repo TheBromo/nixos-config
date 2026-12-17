@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/thebromo/nixos-config/scratch/internal/lifecycle"
 	"github.com/thebromo/nixos-config/scratch/internal/run"
 )
 
@@ -60,11 +61,11 @@ func TestMissingKeychainItemExplainsHowToStoreIt(t *testing.T) {
 	t.Parallel()
 	r := &fakeRunner{err: &run.ExitError{Command: "security", Code: errSecItemNotFound}}
 	_, err := GitHub{Runner: r, Security: "security"}.Token(context.Background(), "github.com")
-	if !errors.Is(err, ErrNoToken) {
+	if !errors.Is(err, lifecycle.ErrNoToken) {
 		t.Fatalf("got %v", err)
 	}
 	r.err = &run.ExitError{Command: "security", Code: 51}
-	if _, err := (GitHub{Runner: r, Security: "security"}).Token(context.Background(), "github.com"); errors.Is(err, ErrNoToken) {
+	if _, err := (GitHub{Runner: r, Security: "security"}).Token(context.Background(), "github.com"); errors.Is(err, lifecycle.ErrNoToken) {
 		t.Fatalf("a denied keychain prompt reported as missing: %v", err)
 	}
 }

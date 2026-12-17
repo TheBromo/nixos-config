@@ -215,31 +215,25 @@ func (c *Cloud) ownedNetwork(ctx context.Context, project, network string) (bool
 	return true, nil
 }
 
-// adoption finds the foundation resources that exist in the project but not
-// in the local state: another machine created them.
-func (c *Cloud) adoption(ctx context.Context, dir string, f state.Foundation) (adoption, error) {
+// adoption lists the foundation resources that exist, possibly created by
+// another machine. Import blocks for resources already in the state are
+// no-ops, so the local state need not be consulted.
+func (c *Cloud) adoption(ctx context.Context, f state.Foundation) (adoption, error) {
 	a := adoption{Subnets: []string{}}
-	managed, err := c.stateAddresses(ctx, dir)
-	if err != nil {
+	var err error
+	if a.Network, err = c.ownedNetwork(ctx, f.Project, f.Network); err != nil {
 		return a, err
 	}
-	if !managed["google_compute_network.scratch"] {
-		if a.Network, err = c.ownedNetwork(ctx, f.Project, f.Network); err != nil {
-			return a, err
-		}
-	}
-	if !managed["google_compute_firewall.iap_ssh"] {
-		name := f.Network + "-iap-ssh"
-		fw, err := c.api().firewall(ctx, f.Project, name)
-		switch {
-		case errors.Is(err, ErrNotFound):
-		case err != nil:
-			return a, fmt.Errorf("reading firewall %s: %w", name, err)
-		case fw.Description != firewallDescription:
-			return a, fmt.Errorf("firewall %s %w (description %q); scratch leaves it alone", name, ErrForeignNetwork, fw.Description)
-		default:
-			a.Firewall = true
-		}
+	name := f.Network + "-iap-ssh"
+	fw, err := c.api().firewall(ctx, f.Project, name)
+	switch {
+	case errors.Is(err, ErrNotFound):
+	case err != nil:
+		return a, fmt.Errorf("reading firewall %s: %w", name, err)
+	case fw.Description != firewallDescription:
+		return a, fmt.Errorf("firewall %s %w (description %q); scratch leaves it alone", name, ErrForeignNetwork, fw.Description)
+	default:
+		a.Firewall = true
 	}
 	live, err := c.api().subnetworks(ctx, f.Project, f.Network)
 	if err != nil && !errors.Is(err, ErrNotFound) {
@@ -247,40 +241,11 @@ func (c *Cloud) adoption(ctx context.Context, dir string, f state.Foundation) (a
 	}
 	for _, sub := range live {
 		region := path.Base(sub.Region)
-		if _, wanted := f.Subnets[region]; wanted && sub.Name == f.Network+"-"+region &&
-			!managed[fmt.Sprintf("google_compute_subnetwork.scratch[%q]", region)] {
+		if _, wanted := f.Subnets[region]; wanted && sub.Name == f.Network+"-"+region {
 			a.Subnets = append(a.Subnets, region)
 		}
 	}
 	return a, nil
-}
-
-// stateAddresses lists the resources in the local state; none without one.
-func (c *Cloud) stateAddresses(ctx context.Context, dir string) (map[string]bool, error) {
-	addresses := map[string]bool{}
-	if _, err := os.Stat(filepath.Join(dir, "terraform.tfstate")); errors.Is(err, os.ErrNotExist) {
-		return addresses, nil
-	}
-	out, err := c.tofu(ctx, dir, true, "show", "-json")
-	if err != nil {
-		return nil, err
-	}
-	var st struct {
-		Values struct {
-			RootModule struct {
-				Resources []struct {
-					Address string `json:"address"`
-				} `json:"resources"`
-			} `json:"root_module"`
-		} `json:"values"`
-	}
-	if err := json.Unmarshal(out, &st); err != nil {
-		return nil, fmt.Errorf("decoding the foundation state: %w", err)
-	}
-	for _, r := range st.Values.RootModule.Resources {
-		addresses[r.Address] = true
-	}
-	return addresses, nil
 }
 
 // ApplyFoundation implements lifecycle.Cloud. It imports what another
@@ -291,7 +256,7 @@ func (c *Cloud) ApplyFoundation(ctx context.Context, dir string, f state.Foundat
 	if err := c.prepare(ctx, dir, tofu.Foundation, "foundation", vars); err != nil {
 		return nil, err
 	}
-	adopt, err := c.adoption(ctx, dir, f)
+	adopt, err := c.adoption(ctx, f)
 	if err != nil {
 		return nil, err
 	}

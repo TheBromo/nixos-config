@@ -79,21 +79,13 @@ func (s *Service) remoteAccess(ctx context.Context, r Remote) (state.Account, []
 		keys, err := s.Cloud.OSLoginKeys(ctx, r.Project)
 		return account, keys, err
 	}
+	// scrat writes exactly one "user:key" entry; without it AttachKey finds
+	// no authorized key.
 	var user string
 	var keys []string
 	for _, entry := range r.SSHKeys {
-		u, key, ok := strings.Cut(entry, ":")
-		if !ok {
-			continue
-		}
-		if user != "" && u != user {
-			return state.Account{}, nil, fmt.Errorf("%s has SSH keys for more than one user (%s, %s); not a VM scratch configured", r.Name, user, u)
-		}
-		user = u
-		keys = append(keys, strings.TrimSpace(key))
-	}
-	if user == "" {
-		return state.Account{}, nil, fmt.Errorf("%s has no SSH key in its metadata", r.Name)
+		u, key, _ := strings.Cut(entry, ":")
+		user, keys = u, append(keys, strings.TrimSpace(key))
 	}
 	return state.Account{Mode: state.AccountMetadata, User: user, Home: "/home/" + user}, keys, nil
 }

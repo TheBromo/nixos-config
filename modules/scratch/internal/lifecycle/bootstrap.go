@@ -63,7 +63,6 @@ func (s Step) key(src state.Source) string {
 type Snapshot struct {
 	Source  state.Source
 	Archive string
-	Bytes   int64
 }
 
 // Sources captures repository snapshots.
@@ -88,8 +87,8 @@ func (s *Service) archivePath(name string) string {
 func (s *Service) snapshot(ctx context.Context, inst *state.Instance, opts UpOptions) (Snapshot, error) {
 	archive := s.archivePath(inst.Name)
 	if inst.Source != nil && !opts.Update {
-		if info, err := os.Stat(archive); err == nil {
-			return Snapshot{Source: *inst.Source, Archive: archive, Bytes: info.Size()}, nil
+		if _, err := os.Stat(archive); err == nil {
+			return Snapshot{Source: *inst.Source, Archive: archive}, nil
 		}
 	}
 	snap, err := s.Sources.Capture(ctx, archive, opts.Local)
@@ -148,9 +147,6 @@ func allDone(inst state.Instance, src state.Source) bool {
 // noteDrift tells the operator when the repository moved past the deployed
 // revision. Never acted on without `--update`.
 func (s *Service) noteDrift(ctx context.Context, inst state.Instance) {
-	if inst.Source == nil {
-		return
-	}
 	head, err := s.Sources.Head(ctx)
 	if err != nil || head == inst.Source.Revision && !inst.Source.Dirty {
 		return

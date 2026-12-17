@@ -41,7 +41,6 @@ type KeyStore interface {
 	Create(ctx context.Context, vault, title string) (Key, error)
 	// Find returns the scratch keys titled title.
 	Find(ctx context.Context, vault, title string) ([]Key, error)
-	PublicKey(ctx context.Context, vault, id string) (string, error)
 	Delete(ctx context.Context, vault, id string) error
 }
 
@@ -77,27 +76,21 @@ func (l *Local) fragmentPath(name string) string {
 }
 
 // EnsureKey implements lifecycle.Access. With a vault configured a new
-// instance gets its key there; an existing key file is replaced by one (the
-// next apply puts the new public key on the VM) and deleted.
+// instance gets its key there, otherwise a key file.
 func (l *Local) EnsureKey(ctx context.Context, inst *state.Instance) (string, error) {
 	if inst.Artifacts.KeyItem != "" {
-		return l.storedKey(ctx, inst)
+		pub, err := os.ReadFile(inst.Artifacts.IdentityFile)
+		if err != nil {
+			return "", fmt.Errorf("reading the SSH identity: %w", err)
+		}
+		return strings.TrimSpace(string(pub)), nil
 	}
 	if l.Keys != nil && l.Vault != "" {
 		key, err := l.Keys.Create(ctx, l.Vault, inst.SSHAlias)
 		if err != nil {
 			return "", err
 		}
-		oldFile := inst.Artifacts.IdentityFile
-		if err := l.useStoredKey(inst, l.Vault, key); err != nil {
-			return "", err
-		}
-		if oldFile != "" && oldFile != inst.Artifacts.IdentityFile {
-			if err := removeFile(oldFile); err != nil {
-				return "", err
-			}
-		}
-		return key.PublicKey, nil
+		return key.PublicKey, l.useStoredKey(inst, l.Vault, key)
 	}
 	return l.fileKey(ctx, inst)
 }
@@ -122,27 +115,10 @@ func (l *Local) fileKey(ctx context.Context, inst *state.Instance) (string, erro
 	return strings.TrimSpace(string(pub)), nil
 }
 
-// storedKey returns the public half of the recorded key-store identity,
-// restoring the .pub file ssh selects it by if it went missing.
-func (l *Local) storedKey(ctx context.Context, inst *state.Instance) (string, error) {
-	if pub, err := os.ReadFile(l.publicKeyPath(inst.Name)); err == nil {
-		inst.Artifacts.IdentityFile = l.publicKeyPath(inst.Name)
-		return strings.TrimSpace(string(pub)), nil
-	}
-	if l.Keys == nil {
-		return "", fmt.Errorf("%w: the key of %s is in 1Password vault %s, but op is not on PATH", ErrNoKeyStore, inst.Name, inst.Artifacts.KeyVault)
-	}
-	pub, err := l.Keys.PublicKey(ctx, inst.Artifacts.KeyVault, inst.Artifacts.KeyItem)
-	if err != nil {
-		return "", err
-	}
-	return pub, l.useStoredKey(inst, inst.Artifacts.KeyVault, Key{ID: inst.Artifacts.KeyItem, PublicKey: pub})
-}
-
 // useStoredKey records key and writes its public half, which IdentityFile
 // names: with IdentitiesOnly, ssh then asks the agent for that key only.
 func (l *Local) useStoredKey(inst *state.Instance, vault string, key Key) error {
-	path := l.publicKeyPath(inst.Name)
+	path := filepath.Join(l.Store.Dir(inst.Name), "id_ed25519.pub")
 	if err := writeFile(path, []byte(strings.TrimSpace(key.PublicKey)+"\n")); err != nil {
 		return err
 	}
@@ -150,10 +126,6 @@ func (l *Local) useStoredKey(inst *state.Instance, vault string, key Key) error 
 	inst.Artifacts.KeyVault = vault
 	inst.Artifacts.KeyItem = key.ID
 	return nil
-}
-
-func (l *Local) publicKeyPath(name string) string {
-	return filepath.Join(l.Store.Dir(name), "id_ed25519.pub")
 }
 
 // AttachKey implements lifecycle.Access: it adopts the stored scratch key

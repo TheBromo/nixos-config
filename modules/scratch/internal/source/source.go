@@ -78,12 +78,10 @@ func (g *Git) Capture(ctx context.Context, dest string, local bool) (lifecycle.S
 	if err != nil {
 		return lifecycle.Snapshot{}, err
 	}
-	digest, size, err := digestFile(dest)
-	if err != nil {
+	if src.Digest, err = digestFile(dest); err != nil {
 		return lifecycle.Snapshot{}, err
 	}
-	src.Digest = digest
-	return lifecycle.Snapshot{Source: src, Archive: dest, Bytes: size}, nil
+	return lifecycle.Snapshot{Source: src, Archive: dest}, nil
 }
 
 func (g *Git) warnDirty(ctx context.Context) {
@@ -107,7 +105,6 @@ func (g *Git) captureWorkingTree(ctx context.Context, dest string) error {
 		}
 	}
 	sort.Strings(files)
-	seen := map[string]bool{}
 
 	tmp := dest + ".partial"
 	f, err := os.Create(tmp)
@@ -119,10 +116,6 @@ func (g *Git) captureWorkingTree(ctx context.Context, dest string) error {
 	tw := tar.NewWriter(gz)
 	var total int64
 	for _, name := range files {
-		if seen[name] {
-			continue
-		}
-		seen[name] = true
 		n, err := addFile(tw, g.Repo, name)
 		if err != nil {
 			f.Close() //nolint:errcheck,gosec // reporting err
@@ -192,18 +185,17 @@ func addFile(tw *tar.Writer, repo, name string) (int64, error) {
 	}
 }
 
-func digestFile(path string) (string, int64, error) {
+func digestFile(path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return "", 0, err
+		return "", err
 	}
 	defer f.Close() //nolint:errcheck // read-only
 	h := sha256.New()
-	n, err := io.Copy(h, f)
-	if err != nil {
-		return "", 0, err
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
 	}
-	return hex.EncodeToString(h.Sum(nil)), n, nil
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func (g *Git) git(ctx context.Context, quiet bool, args ...string) ([]byte, error) {

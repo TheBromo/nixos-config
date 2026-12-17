@@ -74,23 +74,14 @@ func (o Op) Find(ctx context.Context, vault, title string) ([]access.Key, error)
 		if it.Title != title {
 			continue
 		}
-		pub, err := o.PublicKey(ctx, vault, it.ID)
+		// Only the public field, so the private key is never requested.
+		pub, err := o.op(ctx, "read", "op://"+vault+"/"+it.ID+"/public key")
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("reading the public key of 1Password item %s: %w", it.ID, err)
 		}
-		keys = append(keys, access.Key{ID: it.ID, PublicKey: pub})
+		keys = append(keys, access.Key{ID: it.ID, PublicKey: strings.TrimSpace(string(pub))})
 	}
 	return keys, nil
-}
-
-// PublicKey implements access.KeyStore. It reads only the public field, so
-// the private key is never requested.
-func (o Op) PublicKey(ctx context.Context, vault, id string) (string, error) {
-	out, err := o.op(ctx, "read", "op://"+vault+"/"+id+"/public key")
-	if err != nil {
-		return "", fmt.Errorf("reading the public key of 1Password item %s: %w", id, err)
-	}
-	return strings.TrimSpace(string(out)), nil
 }
 
 // Delete implements access.KeyStore. An item that is already gone is fine.

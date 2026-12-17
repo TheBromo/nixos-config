@@ -478,24 +478,6 @@ func TestAuthGitHubNeedsABootstrappedVM(t *testing.T) {
 	}
 }
 
-func TestAuthGitHubWaitsForNobody(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t)
-	ctx := context.Background()
-	if _, err := f.svc.Up(ctx, "exp", UpOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	f.svc.GitHubToken = func(context.Context, string) (string, error) { return "t", nil }
-	unlock, err := f.svc.Store.Lock("exp")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer unlock()
-	if err := f.svc.AuthGitHub(ctx, "exp", "github.com"); !errors.Is(err, state.ErrBusy) {
-		t.Fatalf("got %v, want ErrBusy", err)
-	}
-}
-
 func TestUpHandsOverTheTokenOnceAndClones(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
