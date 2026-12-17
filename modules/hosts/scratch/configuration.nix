@@ -37,6 +37,7 @@
         # `make nix-conf` on the Mac.
         (self.lib.nixSettingsModule { trustedUser = false; })
         self.homeModules.headless
+        self.homeModules.pruneWorktrees
         # Rex for Linux: the CLI plus a personal Rex server that runs as a
         # systemd user service. The workstation's homeModules.rex only works
         # on macOS.

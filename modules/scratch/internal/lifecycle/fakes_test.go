@@ -354,12 +354,18 @@ func (r *fakeRex) ReadProbe(_ context.Context, inst state.Instance) (string, err
 // cloneErr is set, every clone fails with it.
 type fakeWorkspace struct {
 	logins   []string
+	keys     int
 	clones   int
 	cloneErr error
 }
 
 func (w *fakeWorkspace) LoginGitHub(_ context.Context, inst state.Instance, hostname, token string) error {
 	w.logins = append(w.logins, inst.Name+"@"+hostname+"="+token)
+	return nil
+}
+
+func (w *fakeWorkspace) StoreAgentKeys(context.Context, state.Instance, []byte) error {
+	w.keys++
 	return nil
 }
 

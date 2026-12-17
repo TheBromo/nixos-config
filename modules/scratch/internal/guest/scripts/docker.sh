@@ -63,7 +63,13 @@ if ! cmp -s "$unit" /etc/systemd/system/docker.service; then
   changed=1
 fi
 sudo groupadd --force --system docker
-sudo usermod --append --groups docker "$USER"
+if ! id -nG "$USER" | grep -qw docker; then
+  sudo usermod --append --groups docker "$USER"
+  # The account's systemd user manager keeps the groups it started with, and
+  # the Rex server and its terminals inherit them. Rex is not installed yet, so
+  # the restart ends no sessions.
+  sudo systemctl restart "user@$(id -u).service"
+fi
 sudo systemctl enable --quiet docker.service
 if [ "$changed" = 1 ]; then
   sudo systemctl restart docker.service

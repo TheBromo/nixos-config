@@ -153,8 +153,8 @@ conflicting flags are an error, and an OpenTofu plan that would delete the VM
 is refused unless `--replace` is given. A VM deleted outside scratch is
 recreated (with a new generation label).
 
-Defaults: project `chipmind-staging`, zone `europe-west6-b`, `e2-standard-4`
-(4 vCPU, 16 GiB), 80 GB `pd-balanced`. Override per instance with
+Defaults: project `chipmind-staging`, zone `europe-west6-b`, `e2-standard-8`
+(8 vCPU, 32 GiB), 80 GB `pd-balanced`. Override per instance with
 `--project`, `--zone`, `--machine-type`, `--disk-size`, or the environment
 variables `SCRATCH_PROJECT`, `SCRATCH_ZONE`, `SCRATCH_MACHINE_TYPE`,
 `SCRATCH_USER`.
@@ -295,6 +295,35 @@ keyring), and it disappears with the VM. Run `auth` again to replace it, and
 revoke the token in GitHub if a VM may have been compromised. `auth` needs a
 bootstrapped VM and takes the instance lock, so it cannot race `down`.
 
+### Agent logins
+
+`claude_api` (Amazon Bedrock) and `codex_api` (Azure OpenAI) use API keys from
+1Password. `up` hands them over once, and `scrat auth NAME` replaces them
+together with the GitHub token. On `manuel-darwin`,
+`SCRATCH_AGENT_KEYS_COMMAND` reads them from two API Credential items in the
+`Personal` vault:
+
+| Item | Field | Value |
+| --- | --- | --- |
+| `scratch-aws` | `username` | AWS access key ID |
+| `scratch-aws` | `credential` | AWS secret access key |
+| `scratch-azure-openai` | `credential` | Azure OpenAI key |
+
+Anything on the VM can use these keys, so create an AWS key that may only call
+Bedrock. Any command that prints the three values, one per line in this order,
+works. If it fails, `up` prints a note and continues. The keys travel like the
+GitHub token, only on stdin over SSH. On the VM they are in
+`~/.aws/credentials`, which is replaced as a whole, and
+`~/.config/azure-openai/api-key` (both mode 0600).
+
+`claude` and `codex` use your subscriptions. Log in once per VM, on the VM;
+both print a link to open in the browser on your Mac:
+
+```sh
+claude auth login
+codex login --device-auth
+```
+
 ## Concurrency
 
 Operations on one name exclude each other: a second `up` or `down` of the same
@@ -340,7 +369,7 @@ To look inside a guest: `ssh scratch-NAME`, then `journalctl --user -u rex`,
 
 ## Measurements
 
-Measured on 2026-12-15 with the defaults (`e2-standard-4`, 80 GB
+Measured on 2026-12-15 with the former default size (`e2-standard-4`, 80 GB
 `pd-balanced`, `europe-west6-b`), two VMs created in parallel from the
 committed tree:
 
@@ -365,12 +394,12 @@ List prices for `europe-west6` (Zurich) on 2026-12-15, without discounts:
 
 | Resource | Price | Default VM |
 | --- | --- | --- |
-| E2 vCPU | $0.0286 per hour | 4 × = $0.114/h |
-| E2 memory | $0.0038 per GiB-hour | 16 GiB = $0.061/h |
+| E2 vCPU | $0.0286 per hour | 8 × = $0.229/h |
+| E2 memory | $0.0038 per GiB-hour | 32 GiB = $0.122/h |
 | Balanced persistent disk | $0.13 per GB-month | 80 GB = $0.014/h |
 | External IPv4 on a running VM | $0.005 per hour | $0.005/h |
 
-So about **$0.19 per hour, $4.70 per day** while a VM exists; scratch has no
+So about **$0.37 per hour, $8.90 per day** while a VM exists; scratch has no
 stopped state, and `down` ends all of it. The shared network, subnet and
 firewall cost nothing. IAP TCP forwarding and inbound traffic (the cache
 downloads) are free; outbound traffic is negligible for terminal use.
@@ -381,8 +410,8 @@ downloads) are free; outbound traffic is negligible for terminal use.
   1Password) but not update or delete it (see Local state). A GCS backend
   would lift this.
 - There is no automatic expiry; a forgotten VM costs money until `down`.
-- Agents are installed but not logged in. The only credential scratch hands
-  over is the GitHub token you configure.
+- `claude` and `codex` need a browser login on each new VM. scratch hands over
+  only the GitHub token and the API keys you configure (see Agent logins).
 - Ubuntu plus Nix is installed on every launch; a baked NixOS image would cut
   the bootstrap time.
 - In OS Login mode (not enforced in `chipmind-staging` today, so untested

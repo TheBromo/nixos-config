@@ -24,9 +24,10 @@ if [ "$mode" = metadata ]; then
     ;;
   esac
 fi
-# This runs over a new SSH connection, so the account's new docker group
-# membership is already in effect.
-docker version --format 'docker {{.Server.Version}}' || { echo "the Docker daemon is not reachable" >&2; exit 1; }
+# Run docker through the systemd user manager, like the Rex server's terminals.
+# This SSH connection is newer than the manager, so it can have the docker group
+# when the manager does not (see docker.sh).
+systemd-run --user --quiet --wait --pipe "$(command -v docker)" version --format 'docker {{.Server.Version}}' || { echo "the Docker daemon is not reachable" >&2; exit 1; }
 docker buildx version >/dev/null
 docker compose version >/dev/null
 nix --version

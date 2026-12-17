@@ -18,6 +18,7 @@
         self.homeModules.headless
         self.homeModules.darwinTools
         self.homeModules.gitCrypt
+        self.homeModules.pruneWorktrees
         self.homeModules.tmux
         self.homeModules.antigravity
         self.homeModules.rex
@@ -58,6 +59,13 @@
       # How scrat reads the GitHub token it gives to VMs (in `scrat up` and
       # `scrat auth`): from 1Password.
       programs.zsh.sessionVariables.SCRATCH_GITHUB_TOKEN_COMMAND = "op read op://Personal/scratch-github/credential";
+      # How scrat reads the API keys for claude_api and codex_api on VMs: the
+      # AWS access key ID, the AWS secret access key and the Azure OpenAI key.
+      programs.zsh.sessionVariables.SCRATCH_AGENT_KEYS_COMMAND = lib.concatStringsSep " && " [
+        "op read op://Personal/scratch-aws/username"
+        "op read op://Personal/scratch-aws/credential"
+        "op read op://Personal/scratch-azure-openai/credential"
+      ];
       # The 1Password vault for VM SSH keys. Keeping the keys there lets both
       # Macs reach a VM (see `scrat attach`). The 1Password SSH agent offers
       # keys from the Personal vault by default.

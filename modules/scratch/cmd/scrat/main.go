@@ -7,7 +7,7 @@
 //	scrat up NAME      create NAME, or continue setting it up until it is ready
 //	scrat down NAME    delete NAME and everything that belongs to it
 //	scrat list         show local records next to the VMs found in the project
-//	scrat auth NAME    give gh and git on NAME a GitHub token from this Mac
+//	scrat auth NAME    give NAME the GitHub token and agent API keys from this Mac
 //	scrat attach NAME  get SSH and Rex access to NAME, created on another Mac
 //	scrat detach NAME  remove that access again
 //
@@ -62,7 +62,7 @@ var commands = []command{
 	{"up", "NAME [flags]", "create NAME or resume it until it is ready", cmdUp},
 	{"down", "NAME", "delete NAME, its disk and its local access", cmdDown},
 	{"list", "[--json]", "list scratch VMs", cmdList},
-	{"auth", "NAME [flags]", "give NAME's gh and git a fresh GitHub token from this Mac", cmdAuth},
+	{"auth", "NAME [flags]", "give NAME a fresh GitHub token and agent API keys from this Mac", cmdAuth},
 	{"attach", "NAME [flags]", "use NAME, created on another Mac, from this one (key from 1Password)", cmdAttach},
 	{"detach", "NAME", "remove this Mac's access to an attached NAME; the VM stays", cmdDetach},
 }
@@ -159,7 +159,7 @@ func newEnvironment() (*environment, error) {
 		defaults: lifecycle.Defaults{
 			Project:      envOr("SCRATCH_PROJECT", "chipmind-staging"),
 			Zone:         envOr("SCRATCH_ZONE", "europe-west6-b"),
-			MachineType:  envOr("SCRATCH_MACHINE_TYPE", "e2-standard-4"),
+			MachineType:  envOr("SCRATCH_MACHINE_TYPE", "e2-standard-8"),
 			DiskSizeGB:   80,
 			DiskType:     "pd-balanced",
 			ImageProject: "ubuntu-os-cloud",
@@ -316,6 +316,11 @@ func (env *environment) open(name, op string) (*operation, error) {
 		SSHTimeout:     4 * time.Minute,
 		PollInterval:   5 * time.Second,
 	}
+	if os.Getenv("SCRATCH_AGENT_KEYS_COMMAND") != "" {
+		svc.AgentKeys = func(ctx context.Context) ([]byte, error) {
+			return runner.Run(ctx, run.Command{Name: "sh", Args: []string{"-c", `eval "$SCRATCH_AGENT_KEYS_COMMAND"`}, Quiet: true})
+		}
+	}
 	return &operation{svc: svc, runner: runner, logPath: logPath, closeLog: func() { logFile.Close() }}, nil //nolint:errcheck,gosec // log file
 }
 
@@ -414,7 +419,7 @@ func cmdUp(ctx context.Context, env *environment, args []string) error {
 		"Rex app: the app does not list hosts added from the command line. Add it once with\n"+
 		"  Add Remote Host… → ssh://%s\n"+
 		"Inside the VM, plain `rex new` uses its own server.\n"+
-		"Replace the VM's GitHub token: scrat auth %s\n",
+		"Replace the VM's GitHub token and agent API keys: scrat auth %s\n",
 		inst.SSHAlias, inst.SSHAlias, inst.SSHAlias, name)
 	if inst.Artifacts.KeyItem != "" {
 		fmt.Printf("From another Mac signed in to 1Password vault %s: scrat attach %s\n", inst.Artifacts.KeyVault, name) //nolint:errcheck // result
@@ -511,7 +516,9 @@ func cmdAuth(ctx context.Context, env *environment, args []string) error {
 		fmt.Fprintf(fs.Output(), "usage: scrat auth NAME [flags]\n\n"+ //nolint:errcheck // usage output
 			"Reads the token from $SCRATCH_GITHUB_TOKEN_COMMAND (its stdout), else from the\n"+
 			"keychain item %q with the host as account:\n"+
-			"  security add-generic-password -U -s %s -a github.com -w\n\n",
+			"  security add-generic-password -U -s %s -a github.com -w\n"+
+			"For github.com it also sends the API keys for claude_api and codex_api that\n"+
+			"$SCRATCH_AGENT_KEYS_COMMAND prints, if that is set.\n\n",
 			secret.KeychainService, secret.KeychainService)
 		fs.PrintDefaults()
 	}

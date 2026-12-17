@@ -8,6 +8,7 @@
 package guest
 
 import (
+	"bytes"
 	"context"
 	"embed"
 	"errors"
@@ -69,6 +70,12 @@ const reposMissingExit = 3
 // appears in a command argument, an environment variable or the log.
 func (g *SSH) LoginGitHub(ctx context.Context, inst state.Instance, hostname, token string) error {
 	return g.script(ctx, inst, "github.sh", "sh", strings.NewReader(token+"\n"), hostname)
+}
+
+// StoreAgentKeys implements lifecycle.Workspace. Like the GitHub token, the
+// keys are sent only on standard input.
+func (g *SSH) StoreAgentKeys(ctx context.Context, inst state.Instance, keys []byte) error {
+	return g.script(ctx, inst, "agents.sh", "sh", bytes.NewReader(keys))
 }
 
 // ReadProbe implements lifecycle.ProbeReader. It returns the contents of

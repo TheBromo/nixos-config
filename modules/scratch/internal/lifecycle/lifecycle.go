@@ -206,7 +206,10 @@ type Service struct {
 	// is handed to the guest.
 	Workspace   Workspace
 	GitHubToken TokenSource
-	Clock       Clock
+	// AgentKeys reads the agents' API keys on the operator's machine, in the
+	// format of agents.sh. It may be nil. Then no keys are handed to the guest.
+	AgentKeys func(ctx context.Context) ([]byte, error)
+	Clock     Clock
 	// Out receives the progress messages.
 	Out      io.Writer
 	Defaults Defaults

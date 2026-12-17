@@ -532,6 +532,32 @@ func TestFailedTokenReadStopsUpBeforeReady(t *testing.T) {
 	}
 }
 
+func TestAgentKeysAreHandedOverOnceAndReplacedByAuth(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := context.Background()
+	f.svc.GitHubToken = func(context.Context, string) (string, error) { return "tok", nil }
+	f.svc.AgentKeys = func(context.Context) ([]byte, error) { return nil, errors.New("no such item") }
+	if inst, err := f.svc.Up(ctx, "exp", UpOptions{}); err != nil || inst.Phase != state.PhaseReady {
+		t.Fatalf("missing keys blocked up: %v %s", err, inst.Phase)
+	}
+	f.svc.AgentKeys = func(context.Context) ([]byte, error) { return nil, nil }
+	for range 2 {
+		if _, err := f.svc.Up(ctx, "exp", UpOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if f.ws.keys != 1 {
+		t.Fatalf("up stored the keys %d times, want once", f.ws.keys)
+	}
+	if err := f.svc.AuthGitHub(ctx, "exp", "github.com"); err != nil {
+		t.Fatal(err)
+	}
+	if f.ws.keys != 2 {
+		t.Fatal("auth did not replace the keys")
+	}
+}
+
 func TestFailedClonesAreRetried(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)

@@ -18,6 +18,9 @@ type Workspace interface {
 	// ~/.config/scratch/repos whose path does not exist yet. It returns
 	// ErrReposMissing if some clones failed.
 	CloneRepos(ctx context.Context, inst state.Instance) error
+	// StoreAgentKeys stores the API keys for claude_api and codex_api on the
+	// guest.
+	StoreAgentKeys(ctx context.Context, inst state.Instance, keys []byte) error
 }
 
 // TokenSource reads the GitHub token for hostname on the operator's
@@ -41,14 +44,18 @@ const GitHubHost = "github.com"
 // don't ask for it again.
 const stepGitHub = "github"
 
+// stepAgentKeys marks in Instance.Bootstrap that the guest has the API keys
+// of the agents. Like the GitHub token, `up` hands them over only once.
+const stepAgentKeys = "agent-keys"
+
 // reposKey marks in Instance.Bootstrap that the repositories listed by the
 // snapshot src are cloned.
 func reposKey(src state.Source) string { return "repos@" + src.ID() }
 
 // workspace runs after the bootstrap. It hands the guest a GitHub token once,
-// if one is configured, then clones the listed repositories. A failed clone
-// is reported but does not stop `up`: the VM is usable, and the next `up`
-// tries again.
+// if one is configured, then clones the listed repositories and hands over the
+// agents' API keys. A failed clone or missing API keys are reported but do not
+// stop `up`: the VM is usable, and the next `up` tries again.
 func (s *Service) workspace(ctx context.Context, inst *state.Instance) error {
 	if !inst.StepDone(stepGitHub) {
 		err := s.loginGitHub(ctx, inst, GitHubHost)
@@ -58,7 +65,36 @@ func (s *Service) workspace(ctx context.Context, inst *state.Instance) error {
 			return err
 		}
 	}
-	return s.cloneRepos(ctx, inst)
+	if err := s.cloneRepos(ctx, inst); err != nil {
+		return err
+	}
+	if !inst.StepDone(stepAgentKeys) {
+		if err := s.storeAgentKeys(ctx, inst); err != nil {
+			s.say("note: %v; `scrat auth %s` tries again", err, inst.Name)
+		}
+	}
+	return nil
+}
+
+// storeAgentKeys reads the agents' API keys on this machine and stores them
+// on the guest. It does nothing when no source for them is configured.
+func (s *Service) storeAgentKeys(ctx context.Context, inst *state.Instance) error {
+	if s.AgentKeys == nil {
+		return nil
+	}
+	keys, err := s.AgentKeys(ctx)
+	if err != nil {
+		return err
+	}
+	s.say("storing the API keys for claude_api and codex_api on %s", inst.SSHAlias)
+	if err := s.Workspace.StoreAgentKeys(ctx, *inst, keys); err != nil {
+		return fmt.Errorf("storing the agents' API keys: %w", err)
+	}
+	if inst.StepDone(stepAgentKeys) {
+		return nil
+	}
+	inst.Bootstrap = append(inst.Bootstrap, stepAgentKeys)
+	return s.save(inst)
 }
 
 // loginGitHub reads the token for hostname on this machine and logs gh on
@@ -100,10 +136,9 @@ func (s *Service) cloneRepos(ctx context.Context, inst *state.Instance) error {
 
 // AuthGitHub implements `scrat auth`. It logs gh on the guest in to hostname
 // with a fresh token, then, for GitHubHost, clones the repositories that are
-// still missing. It holds the instance lock, so it cannot run at the same
-// time as `down`. It reads the token only after checking that the VM is
-// bootstrapped.
-
+// still missing and replaces the agents' API keys. It holds the instance
+// lock, so it cannot run at the same time as `down`. It reads the token only
+// after checking that the VM is bootstrapped.
 func (s *Service) AuthGitHub(ctx context.Context, name, hostname string) error {
 	if err := state.ValidateName(name); err != nil {
 		return err
@@ -129,5 +164,8 @@ func (s *Service) AuthGitHub(ctx context.Context, name, hostname string) error {
 	if hostname != GitHubHost {
 		return nil
 	}
-	return s.cloneRepos(ctx, &inst)
+	if err := s.cloneRepos(ctx, &inst); err != nil {
+		return err
+	}
+	return s.storeAgentKeys(ctx, &inst)
 }
