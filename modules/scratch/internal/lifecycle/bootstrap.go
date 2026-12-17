@@ -155,7 +155,7 @@ func (s *Service) noteDrift(ctx context.Context, inst state.Instance) {
 	if err != nil || head == inst.Source.Revision && !inst.Source.Dirty {
 		return
 	}
-	s.say("note: %s runs %s, the repository is at %s; `scratch up %s --update` deploys it", inst.Name, inst.Source.ID(), short(head), inst.Name)
+	s.say("note: %s runs %s, the repository is at %s; `scrat up %s --update` deploys it", inst.Name, inst.Source.ID(), short(head), inst.Name)
 }
 
 func short(rev string) string {

@@ -11,7 +11,7 @@ import (
 	"github.com/thebromo/nixos-config/scratch/internal/state"
 )
 
-// UpOptions are the per-run choices of `scratch up`.
+// UpOptions are the per-run choices of `scrat up`.
 type UpOptions struct {
 	// Spec fields that are set override the defaults for a new instance and
 	// must match an existing one.
@@ -67,10 +67,10 @@ func (s *Service) prepare(ctx context.Context, name string, opts UpOptions) (sta
 		return inst, Policy{}, err
 	}
 	if exists && inst.Attached {
-		return inst, Policy{}, fmt.Errorf("%s is %w; `scratch attach %s` refreshes the access, the creating machine runs `up`", name, ErrAttached, name)
+		return inst, Policy{}, fmt.Errorf("%s is %w; `scrat attach %s` refreshes the access, the creating machine runs `up`", name, ErrAttached, name)
 	}
 	if exists && inst.Phase == state.PhaseCleanupPending {
-		return inst, Policy{}, fmt.Errorf("%w; run `scratch down %s` first", ErrTeardownPending, name)
+		return inst, Policy{}, fmt.Errorf("%w; run `scrat down %s` first", ErrTeardownPending, name)
 	}
 	if exists {
 		if err := checkSpec(inst.Spec, opts.Spec); err != nil {
@@ -88,7 +88,7 @@ func (s *Service) prepare(ctx context.Context, name string, opts UpOptions) (sta
 		return inst, policy, s.prepareNew(ctx, &inst, policy)
 	}
 	if policy.OSLoginEnforced != (inst.Account.Mode == state.AccountOSLogin) {
-		return inst, policy, fmt.Errorf("OS Login enforcement changed since %s was created; run `scratch down %s` and create it again: %w", name, name, ErrSpecConflict)
+		return inst, policy, fmt.Errorf("OS Login enforcement changed since %s was created; run `scrat down %s` and create it again: %w", name, name, ErrSpecConflict)
 	}
 	return inst, policy, nil
 }
@@ -168,7 +168,7 @@ func (s *Service) prepareNew(ctx context.Context, inst *state.Instance, policy P
 // provision applies the foundation and the VM and records its identity.
 func (s *Service) provision(ctx context.Context, inst *state.Instance, policy Policy, replace bool) error {
 	if inst.Phase == state.PhaseDestroying {
-		s.say("a previous `scratch down %s` did not finish; reconciling the VM instead", inst.Name)
+		s.say("a previous `scrat down %s` did not finish; reconciling the VM instead", inst.Name)
 	}
 	subnet, err := s.ensureFoundation(ctx, inst.Spec)
 	if err != nil {

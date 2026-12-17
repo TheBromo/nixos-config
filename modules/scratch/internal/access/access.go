@@ -176,7 +176,7 @@ func (l *Local) AttachKey(ctx context.Context, inst *state.Instance, authorized 
 		}
 	}
 	return fmt.Errorf("%w: none of the %d %q item(s) in 1Password vault %s is authorized on %s; "+
-		"if it was created with a key file, run `scratch up %s` on that Mac with SCRATCH_SSH_VAULT set to move the key to 1Password",
+		"if it was created with a key file, run `scrat up %s` on that Mac with SCRATCH_SSH_VAULT set to move the key to 1Password",
 		lifecycle.ErrKeyNotShared, len(keys), inst.SSHAlias, l.Vault, inst.InstanceName, inst.Name)
 }
 
@@ -239,7 +239,7 @@ func (l *Local) fingerprint(ctx context.Context, pub string) (string, error) {
 	return fields[1], nil
 }
 
-var fragment = template.Must(template.New("ssh").Parse(`# Owned by ` + "`scratch`" + ` (nixos-config); removed by ` + "`scratch down {{.Name}}`" + `.
+var fragment = template.Must(template.New("ssh").Parse(`# Owned by ` + "`scrat`" + ` (nixos-config); removed by ` + "`scrat down {{.Name}}`" + `.
 Host {{.Alias}}
   HostName {{.Instance}}
   User {{.User}}

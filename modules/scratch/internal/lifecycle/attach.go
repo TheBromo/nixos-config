@@ -28,7 +28,7 @@ func (s *Service) Attach(ctx context.Context, name, project string) (state.Insta
 		return inst, err
 	}
 	if exists && !inst.Attached {
-		return inst, fmt.Errorf("%s: %w; `scratch up %s` manages it", name, ErrNotAttached, name)
+		return inst, fmt.Errorf("%s: %w; `scrat up %s` manages it", name, ErrNotAttached, name)
 	}
 	project = or(project, s.Defaults.Project)
 	r, err := s.Cloud.Describe(ctx, project, name)
@@ -120,7 +120,7 @@ func (s *Service) Detach(ctx context.Context, name string) (DetachResult, error)
 		return DetachResult{}, err
 	}
 	if !inst.Attached {
-		return DetachResult{Found: true}, fmt.Errorf("%s: %w; `scratch down %s` deletes it", name, ErrNotAttached, name)
+		return DetachResult{Found: true}, fmt.Errorf("%s: %w; `scrat down %s` deletes it", name, ErrNotAttached, name)
 	}
 	if err := s.cleanupLocal(ctx, &inst); err != nil {
 		return DetachResult{Found: true}, s.fail(&inst, err)

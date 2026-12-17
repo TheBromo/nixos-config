@@ -4,19 +4,22 @@ Disposable, terminal-only development VMs in GCP, configured with this
 repository's headless Home Manager profile.
 
 ```sh
-scratch up experiment     # create, or resume/reconcile, "experiment"
+scrat up experiment             # create, or resume/reconcile, "experiment"
 rex -S scratch-experiment new   # from the Mac: a session on the VM
 rex new                         # inside the VM (after ssh): its own Rex server
-ssh scratch-experiment    # SSH alias through IAP
-scratch list              # local records next to the labeled VMs in the project
-scratch auth experiment   # give gh and git on the VM a GitHub token from this Mac
-scratch down experiment   # delete the VM, its boot disk and local access
-scratch attach experiment # on another Mac: SSH and Rex access to the same VM
-scratch detach experiment # remove that Mac's access; the VM stays
+ssh scratch-experiment          # SSH alias through IAP
+scrat list                      # local records next to the labeled VMs in the project
+scrat auth experiment           # give gh and git on the VM a GitHub token from this Mac
+scrat down experiment           # delete the VM, its boot disk and local access
+scrat attach experiment         # on another Mac: SSH and Rex access to the same VM
+scrat detach experiment         # remove that Mac's access; the VM stays
 ```
 
-`scratch` is installed by `homeModules.scratch` (on `manuel-darwin`) and is
-also available as `nix run .#scratch`.
+`scrat` is installed by `homeModules.scrat` (on `manuel-darwin`) and is
+also available as `nix run .#scrat`. Only the command is called `scrat`; the
+names it creates keep `scratch` (VMs `nixscratch-NAME`, SSH aliases and Rex
+hosts `scratch-NAME`, labels, `~/.local/state/scratch`, `SCRATCH_*`
+variables), so existing VMs and state keep working.
 
 ## What `up` does
 
@@ -84,7 +87,7 @@ clones the repositories listed in `modules/hosts/scratch/configuration.nix`
 The Neovim config is cloned to `~/.config/nvim` by `homeModules.nvimConfig`
 during activation. An existing path is never touched, so work on the VM is
 safe across `up --update`. A failed clone (for example a private repository
-without a token) does not stop `up`; the next `up`, or `scratch auth`, tries
+without a token) does not stop `up`; the next `up`, or `scrat auth`, tries
 again. Clones use HTTPS through `gh`, so they need the token for private
 repositories.
 
@@ -199,10 +202,10 @@ subnet ranges are kept, and a plan that would delete or replace any part of it
 is refused.
 
 State is local to the machine that ran `up`. A second machine sees the VMs in
-`scratch list` (from labels); with the key in 1Password it can attach to them
+`scrat list` (from labels); with the key in 1Password it can attach to them
 (see below), but only the creating machine can `up --update` or `down` them.
 
-### SSH key in 1Password and `scratch attach`
+### SSH key in 1Password and `scrat attach`
 
 With `SCRATCH_SSH_VAULT` set (on `manuel-darwin`: `Personal`), `up` creates the
 VM's SSH key as an SSH Key item `scratch-NAME`, tagged `scratch`, in that
@@ -221,9 +224,9 @@ another vault, list it in `~/.config/1Password/ssh/agent.toml`.
 On another Mac signed in to the same vault:
 
 ```sh
-scratch attach experiment   # finds the VM, adopts its key, pins host keys, adds ssh alias + Rex host
+scrat attach experiment   # finds the VM, adopts its key, pins host keys, adds ssh alias + Rex host
 ssh scratch-experiment
-scratch detach experiment   # removes only that Mac's alias, host keys and Rex host
+scrat detach experiment   # removes only that Mac's alias, host keys and Rex host
 ```
 
 `attach` finds the VM by its scratch labels and instance name in the default
@@ -248,7 +251,7 @@ has expired, `up` fails before creating anything; run `gcloud auth login`.
 
 ### GitHub token
 
-`up` hands the token over once; `scratch auth NAME` hands over a fresh one
+`up` hands the token over once; `scrat auth NAME` hands over a fresh one
 (after rotating it) and retries failed clones. Either way `gh` on the VM is
 logged in to GitHub. Home Manager already makes `gh` the git credential helper
 for github.com, so `git` over HTTPS uses the same token. Without a configured
@@ -265,11 +268,11 @@ On `manuel-darwin` the token comes from 1Password:
 `op read op://Personal/scratch-github/credential`. Save the token as the
 credential of an API Credential item `scratch-github` in the `Personal` vault,
 and turn on 1Password → Settings → Developer → "Integrate with 1Password CLI".
-Each `scratch auth` then asks for Touch ID:
+Each `scrat auth` then asks for Touch ID:
 
 ```sh
 op read op://Personal/scratch-github/credential >/dev/null && echo ok
-scratch auth experiment
+scrat auth experiment
 ```
 
 Any command that prints the token works in `SCRATCH_GITHUB_TOKEN_COMMAND`;
@@ -279,7 +282,7 @@ with `security add-generic-password -U -s scratch-github -a github.com -w`
 (it prompts for the token, so it never appears in shell history or the
 process list).
 
-`--hostname` picks another GitHub host, for example `scratch auth experiment
+`--hostname` picks another GitHub host, for example `scrat auth experiment
 --hostname github.zhaw.ch`; point the command at that host's token, e.g.
 `op read "op://Personal/scratch-$SCRATCH_GITHUB_HOST/credential"`. git's
 credential helper covers only github.com, so there only `gh` uses it.
@@ -302,7 +305,7 @@ command and gives it time to finish, so OpenTofu can still write its state.
 ## Troubleshooting
 
 Every failure prints the operation log and the command that continues from
-where it stopped. `scratch list` shows each record's phase and last error next
+where it stopped. `scrat list` shows each record's phase and last error next
 to the live VM status.
 
 | Symptom | Meaning and fix |
@@ -310,12 +313,12 @@ to the live VM status.
 | `gcloud has no valid credentials` | Run `gcloud auth login`, then repeat the command. |
 | `missing IAM permissions` | The listed permissions are needed on the project; nothing was created. |
 | `not enough CPU quota` | Pick another `--zone` or `--machine-type`, or free quota. |
-| `SSH ... not ready` | IAP or the guest is slow or broken; `scratch up NAME` retries, the log has the SSH error. |
+| `SSH ... not ready` | IAP or the guest is slow or broken; `scrat up NAME` retries, the log has the SSH error. |
 | `ssh scratch-NAME`: `Permission denied (publickey)` with a 1Password key | The 1Password SSH agent is off or locked, or the item is not in a vault it serves; `SSH_AUTH_SOCK="$HOME/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock" ssh-add -l` should list `scratch-NAME`. |
-| `attach`: `the VM's SSH key is not in the key store` | The VM still uses a key file; run `scratch up NAME` once on the creating Mac (with `SCRATCH_SSH_VAULT` set) to move it to 1Password. |
+| `attach`: `the VM's SSH key is not in the key store` | The VM still uses a key file; run `scrat up NAME` once on the creating Mac (with `SCRATCH_SSH_VAULT` set) to move it to 1Password. |
 | `scratch network`: `exists but was not created by scratch` | A network or firewall named `nixscratch…` exists without scratch's description; scratch never adopts or changes it. |
-| `up`/`down`: `attached here` | This Mac only attached to the VM; `scratch detach NAME` here, `up`/`down` on the creating Mac. |
-| `bootstrap step X` failed | `scratch up NAME` resumes at X on the same VM. Logs on the guest side are in the operation log. |
+| `up`/`down`: `attached here` | This Mac only attached to the VM; `scrat detach NAME` here, `up`/`down` on the creating Mac. |
+| `bootstrap step X` failed | `scrat up NAME` resumes at X on the same VM. Logs on the guest side are in the operation log. |
 | `a Rex host with this label exists` | Somebody else's host is called `scratch-NAME`; rename or remove it in Rex, then `up` again. |
 | `applying would delete or replace the existing VM` | The configuration changed in a way that replaces the VM; `--replace` allows it, `down`+`up` is the clean way. |
 | `list` shows `CLOUD missing` | The VM was deleted outside scratch: `up` creates a new one, `down` cleans up. |
@@ -323,11 +326,11 @@ to the live VM status.
 | `down` failed, phase `destroying` | Cloud deletion failed (e.g. deletion protection was turned on); state and SSH access are intact. Fix the cause, run `down` again. |
 | `the VM is deleted, but local cleanup failed` | Phase `cleanup-pending`: only local files or the Rex host are left. Fix the cause (shown), run `down` again; `up` refuses until then. |
 | `scratch-NAME` missing from the Rex app | The app ignores hosts added from the command line. Add it with Add Remote Host… → `ssh://scratch-NAME`. |
-| The Rex app cannot reach the host, CLI can | The app starts ssh without the login PATH. The alias sets PATH for its ProxyCommand itself; run `scratch up NAME` to rewrite an alias from an older scratch. Check with `env -i HOME=$HOME ssh scratch-NAME true`. |
+| The Rex app cannot reach the host, CLI can | The app starts ssh without the login PATH. The alias sets PATH for its ProxyCommand itself; run `scrat up NAME` to rewrite an alias from an older scratch. Check with `env -i HOME=$HOME ssh scratch-NAME true`. |
 | Inside the VM: `rex -S scratch-NAME ...` fails with `lookup scratch-NAME ... server misbehaving` | `scratch-NAME` is a Rex host on the Mac, unknown on the VM. Inside the VM use `rex new` / `rex ls` without `-S`. |
-| `scratch auth`: `reading the GitHub token` | `op read` failed. Check that the item `scratch-github` exists in `Personal` and the 1Password CLI integration is on; `op whoami` should show the account. A new shell is needed after `make darwin` to get the variable. |
+| `scrat auth`: `reading the GitHub token` | `op read` failed. Check that the item `scratch-github` exists in `Personal` and the 1Password CLI integration is on; `op whoami` should show the account. A new shell is needed after `make darwin` to get the variable. |
 | `no GitHub token stored for github.com` | `SCRATCH_GITHUB_TOKEN_COMMAND` is unset, so the keychain was tried. Open a new shell, or store the token in the keychain. |
-| `scratch auth` fails with `HTTP 401: Bad credentials` | The token is expired, revoked or mistyped; replace it in 1Password (or the keychain item). |
+| `scrat auth` fails with `HTTP 401: Bad credentials` | The token is expired, revoked or mistyped; replace it in 1Password (or the keychain item). |
 | `rex is not on PATH` | Install the Rex app, which provides the `rex` command. |
 
 To look inside a guest: `ssh scratch-NAME`, then `journalctl --user -u rex`,
@@ -346,10 +349,10 @@ committed tree:
 | Boot, host keys published, first SSH through IAP | ~35 s |
 | Bootstrap: Nix install, caches, Home Manager (10.7 GiB closure, all from binary caches) | 3.3–3.7 min |
 | Rex registration and probe | ~3 s |
-| **`scratch up`, cold, total** | **4m20s and 4m52s** |
-| `scratch up` of a ready VM (reconcile, Rex probe) | ~8 s |
-| `scratch up --update` adding the Docker step and clones to a ready VM | 1m13s |
-| `scratch down` (instance deletion dominates) | ~63 s |
+| **`scrat up`, cold, total** | **4m20s and 4m52s** |
+| `scrat up` of a ready VM (reconcile, Rex probe) | ~8 s |
+| `scrat up --update` adding the Docker step and clones to a ready VM | 1m13s |
+| `scrat down` (instance deletion dominates) | ~63 s |
 
 The source snapshot is about 150 KB. The first `nvim` start on a new VM installs
 and compiles the Neovim configuration's plugins, which takes several minutes;
@@ -387,7 +390,7 @@ downloads) are free; outbound traffic is negligible for terminal use.
 
 ## Validation
 
-`nix build .#scratch` runs the Go tests; `nix build .#checks.<system>.scratch-static`
+`nix build .#scrat` runs the Go tests; `nix build .#checks.<system>.scratch-static`
 validates the OpenTofu configurations offline and shellchecks the guest scripts. Both run in CI and cover the lifecycle state machine with fakes: resume after
 every failure point, repeated `up`/`down`, external deletion, failed destroy,
 cleanup tombstones, Rex repair and foreign hosts, locking, source snapshots and
@@ -397,7 +400,7 @@ Checks that create billable resources are never part of CI. Run them by hand,
 and confirm that nothing is left afterwards:
 
 ```sh
-scratch up smoke && rex -S scratch-smoke ls && scratch down smoke
+scrat up smoke && rex -S scratch-smoke ls && scrat down smoke
 gcloud compute instances list --filter=labels.managed-by=scratch   # expect nothing
 gcloud compute disks list --filter=labels.managed-by=scratch       # expect nothing
 ```

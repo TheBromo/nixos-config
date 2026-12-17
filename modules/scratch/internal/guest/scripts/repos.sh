@@ -2,8 +2,8 @@
 # Clones the repositories listed in ~/.config/scratch/repos ("PATH URL" per
 # line, PATH relative to $HOME) that are not there yet. An existing path is
 # never touched: it may hold work. git authenticates through gh (see
-# `scratch auth`); without a token, private repositories fail and are retried
-# by the next `scratch up`.
+# `scrat auth`); without a token, private repositories fail and are retried
+# by the next `scrat up`.
 # Exits 3 when some clones failed.
 set -eu
 list="${XDG_CONFIG_HOME:-$HOME/.config}/scratch/repos"

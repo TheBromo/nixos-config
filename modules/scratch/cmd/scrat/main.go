@@ -1,11 +1,11 @@
-// Command scratch creates and removes disposable development VMs on GCP.
+// Command scrat creates and removes disposable development VMs on GCP.
 //
-//	scratch up NAME     create NAME, or resume / reconcile it
-//	scratch down NAME   delete NAME and everything it owns
-//	scratch list        local records next to the labeled VMs in the project
-//	scratch auth NAME   log gh on NAME in to GitHub with a token from this Mac
-//	scratch attach NAME SSH and Rex access to NAME, created on another Mac
-//	scratch detach NAME remove that access again
+//	scrat up NAME     create NAME, or resume / reconcile it
+//	scrat down NAME   delete NAME and everything it owns
+//	scrat list        local records next to the labeled VMs in the project
+//	scrat auth NAME   log gh on NAME in to GitHub with a token from this Mac
+//	scrat attach NAME SSH and Rex access to NAME, created on another Mac
+//	scrat detach NAME remove that access again
 //
 // See docs/scratch-vms.md.
 package main
@@ -61,9 +61,9 @@ var commands = []command{
 }
 
 func usage(w io.Writer) {
-	fmt.Fprintln(w, "usage: scratch COMMAND ...") //nolint:errcheck // usage output
+	fmt.Fprintln(w, "usage: scrat COMMAND ...") //nolint:errcheck // usage output
 	for _, c := range commands {
-		fmt.Fprintf(w, "  scratch %-6s %-13s %s\n", c.name, c.args, c.summary) //nolint:errcheck // usage output
+		fmt.Fprintf(w, "  scrat %-6s %-13s %s\n", c.name, c.args, c.summary) //nolint:errcheck // usage output
 	}
 }
 
@@ -88,7 +88,7 @@ func main() {
 			os.Exit(exitUsage)
 		}
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "scratch:", err) //nolint:errcheck // final error
+			fmt.Fprintln(os.Stderr, "scrat:", err) //nolint:errcheck // final error
 			os.Exit(1)
 		}
 		return
@@ -331,7 +331,7 @@ func parse(fs *flag.FlagSet, args []string) (string, error) {
 			break
 		}
 		if name != "" {
-			fmt.Fprintln(os.Stderr, "scratch: only one NAME") //nolint:errcheck // usage output
+			fmt.Fprintln(os.Stderr, "scrat: only one NAME") //nolint:errcheck // usage output
 			return "", errUsage
 		}
 		name, args = fs.Arg(0), fs.Args()[1:]
@@ -354,7 +354,7 @@ func cmdUp(ctx context.Context, env *environment, args []string) error {
 	fs.BoolVar(&opts.Local, "local", false, "deploy the working tree including uncommitted changes")
 	fs.BoolVar(&opts.Update, "update", false, "redeploy the current repository revision to an existing VM")
 	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), "usage: scratch up NAME [flags]") //nolint:errcheck // usage output
+		fmt.Fprintln(fs.Output(), "usage: scrat up NAME [flags]") //nolint:errcheck // usage output
 		fs.PrintDefaults()
 	}
 	name, err := parse(fs, args)
@@ -379,10 +379,10 @@ func cmdUp(ctx context.Context, env *environment, args []string) error {
 		"Rex app: the app does not list hosts added from the command line. Add it once with\n"+
 		"  Add Remote Host… → ssh://%s\n"+
 		"Inside the VM, plain `rex new` uses its own server.\n"+
-		"Replace the VM's GitHub token: scratch auth %s\n",
+		"Replace the VM's GitHub token: scrat auth %s\n",
 		inst.SSHAlias, inst.SSHAlias, inst.SSHAlias, name)
 	if inst.Artifacts.KeyItem != "" {
-		fmt.Printf("From another Mac signed in to 1Password vault %s: scratch attach %s\n", inst.Artifacts.KeyVault, name) //nolint:errcheck // result
+		fmt.Printf("From another Mac signed in to 1Password vault %s: scrat attach %s\n", inst.Artifacts.KeyVault, name) //nolint:errcheck // result
 	}
 	return nil
 }
@@ -391,7 +391,7 @@ func cmdAttach(ctx context.Context, env *environment, args []string) error {
 	fs := flag.NewFlagSet("attach", flag.ContinueOnError)
 	project := fs.String("project", "", "GCP project (default "+env.defaults.Project+")")
 	fs.Usage = func() {
-		fmt.Fprintf(fs.Output(), "usage: scratch attach NAME [flags]\n\n"+ //nolint:errcheck // usage output
+		fmt.Fprintf(fs.Output(), "usage: scrat attach NAME [flags]\n\n"+ //nolint:errcheck // usage output
 			"Finds NAME in the project, takes its SSH key from 1Password vault $%s,\n"+
 			"pins its host keys and adds the SSH alias and Rex host on this Mac.\n"+
 			"The VM is not changed; the Mac that created it keeps managing it.\n\n", vaultVar)
@@ -409,19 +409,19 @@ func cmdAttach(ctx context.Context, env *environment, args []string) error {
 	start := time.Now()
 	inst, err := op.svc.Attach(ctx, name, *project)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "\nscratch attach %s failed: %v\n  log: %s\n", name, err, op.logPath) //nolint:errcheck // report
+		fmt.Fprintf(os.Stderr, "\nscrat attach %s failed: %v\n  log: %s\n", name, err, op.logPath) //nolint:errcheck // report
 		return errors.New("failed")
 	}
 	fmt.Printf("\n%s is attached after %s\n\n  ssh %s\n  rex -S %s new\n"+ //nolint:errcheck // result
 		"Rex app: Add Remote Host… → ssh://%s\n"+
-		"Remove this Mac's access: scratch detach %s\n",
+		"Remove this Mac's access: scrat detach %s\n",
 		name, time.Since(start).Round(time.Second), inst.SSHAlias, inst.SSHAlias, inst.SSHAlias, name)
 	return nil
 }
 
 func cmdDetach(ctx context.Context, env *environment, args []string) error {
 	fs := flag.NewFlagSet("detach", flag.ContinueOnError)
-	fs.Usage = func() { fmt.Fprintln(fs.Output(), "usage: scratch detach NAME") } //nolint:errcheck // usage output
+	fs.Usage = func() { fmt.Fprintln(fs.Output(), "usage: scrat detach NAME") } //nolint:errcheck // usage output
 	name, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -433,7 +433,7 @@ func cmdDetach(ctx context.Context, env *environment, args []string) error {
 	defer op.close()
 	res, err := op.svc.Detach(ctx, name)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "\nscratch detach %s failed: %v\n  log: %s\n", name, err, op.logPath) //nolint:errcheck // report
+		fmt.Fprintf(os.Stderr, "\nscrat detach %s failed: %v\n  log: %s\n", name, err, op.logPath) //nolint:errcheck // report
 		return errors.New("failed")
 	}
 	if !res.Found {
@@ -446,7 +446,7 @@ func cmdDetach(ctx context.Context, env *environment, args []string) error {
 
 func cmdDown(ctx context.Context, env *environment, args []string) error {
 	fs := flag.NewFlagSet("down", flag.ContinueOnError)
-	fs.Usage = func() { fmt.Fprintln(fs.Output(), "usage: scratch down NAME") } //nolint:errcheck // usage output
+	fs.Usage = func() { fmt.Fprintln(fs.Output(), "usage: scrat down NAME") } //nolint:errcheck // usage output
 	name, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -473,7 +473,7 @@ func cmdAuth(ctx context.Context, env *environment, args []string) error {
 	fs := flag.NewFlagSet("auth", flag.ContinueOnError)
 	hostname := fs.String("hostname", "github.com", "GitHub host")
 	fs.Usage = func() {
-		fmt.Fprintf(fs.Output(), "usage: scratch auth NAME [flags]\n\n"+ //nolint:errcheck // usage output
+		fmt.Fprintf(fs.Output(), "usage: scrat auth NAME [flags]\n\n"+ //nolint:errcheck // usage output
 			"Reads the token from $SCRATCH_GITHUB_TOKEN_COMMAND (its stdout), else from the\n"+
 			"keychain item %q with the host as account:\n"+
 			"  security add-generic-password -U -s %s -a github.com -w\n\n",
@@ -493,7 +493,7 @@ func cmdAuth(ctx context.Context, env *environment, args []string) error {
 		return fmt.Errorf("no keychain (security is not on PATH); set %s", secret.CommandVar)
 	}
 	if err := op.svc.AuthGitHub(ctx, name, *hostname); err != nil {
-		fmt.Fprintf(os.Stderr, "\nscratch auth %s failed: %v\n  log: %s\n", name, err, op.logPath) //nolint:errcheck // report
+		fmt.Fprintf(os.Stderr, "\nscrat auth %s failed: %v\n  log: %s\n", name, err, op.logPath) //nolint:errcheck // report
 		return errors.New("failed")
 	}
 	fmt.Printf("\ngh and git on %s use the token for %s\n", name, *hostname) //nolint:errcheck // result
@@ -501,15 +501,15 @@ func cmdAuth(ctx context.Context, env *environment, args []string) error {
 }
 
 func failure(op *operation, name, verb string, err error) error {
-	fmt.Fprintf(os.Stderr, "\nscratch %s %s failed: %v\n  log: %s\n", verb, name, err, op.logPath) //nolint:errcheck // report
+	fmt.Fprintf(os.Stderr, "\nscrat %s %s failed: %v\n  log: %s\n", verb, name, err, op.logPath) //nolint:errcheck // report
 	switch {
 	case errors.Is(err, state.ErrBusy):
 	case errors.Is(err, lifecycle.ErrLocalCleanup):
-		fmt.Fprintf(os.Stderr, "  the VM and its disk are deleted; retry the local cleanup: scratch down %s\n", name) //nolint:errcheck // report
+		fmt.Fprintf(os.Stderr, "  the VM and its disk are deleted; retry the local cleanup: scrat down %s\n", name) //nolint:errcheck // report
 	case verb == "up":
-		fmt.Fprintf(os.Stderr, "  resume: scratch up %s\n  remove: scratch down %s\n", name, name) //nolint:errcheck // report
+		fmt.Fprintf(os.Stderr, "  resume: scrat up %s\n  remove: scrat down %s\n", name, name) //nolint:errcheck // report
 	default:
-		fmt.Fprintf(os.Stderr, "  the state and SSH access are kept; retry: scratch down %s\n", name) //nolint:errcheck // report
+		fmt.Fprintf(os.Stderr, "  the state and SSH access are kept; retry: scrat down %s\n", name) //nolint:errcheck // report
 	}
 	return errors.New("failed")
 }

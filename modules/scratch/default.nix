@@ -1,8 +1,8 @@
-# The `scratch` CLI: one-command disposable development VMs on GCP.
+# The `scrat` CLI: one-command disposable development VMs on GCP.
 # See docs/scratch-vms.md.
 #
-#   nix build .#scratch     the CLI (Go, stdlib only; `go test` runs in checkPhase)
-#   homeModules.scratch     installs it
+#   nix build .#scrat       the CLI (Go, stdlib only; `go test` runs in checkPhase)
+#   homeModules.scrat       installs it
 { self, ... }:
 {
   perSystem =
@@ -13,8 +13,8 @@
       tofu = pkgs.opentofu.withPlugins (p: [ p.hashicorp_google ]);
     in
     {
-      packages.scratch = pkgs.buildGoModule {
-        pname = "scratch";
+      packages.scrat = pkgs.buildGoModule {
+        pname = "scrat";
         version = "0.1.0";
         src = lib.fileset.toSource {
           root = ./.;
@@ -28,7 +28,7 @@
         vendorHash = null;
         # internal/source tests run git against a temporary repository.
         nativeCheckInputs = [ pkgs.git ];
-        subPackages = [ "cmd/scratch" ];
+        subPackages = [ "cmd/scrat" ];
         ldflags = [
           "-s"
           "-w"
@@ -36,7 +36,7 @@
         ];
         meta = {
           description = "Disposable Home Manager development VMs on GCP";
-          mainProgram = "scratch";
+          mainProgram = "scrat";
         };
       };
 
@@ -61,9 +61,9 @@
           '';
     };
 
-  flake.homeModules.scratch =
+  flake.homeModules.scrat =
     { pkgs, ... }:
     {
-      home.packages = [ self.packages.${pkgs.stdenv.hostPlatform.system}.scratch ];
+      home.packages = [ self.packages.${pkgs.stdenv.hostPlatform.system}.scrat ];
     };
 }

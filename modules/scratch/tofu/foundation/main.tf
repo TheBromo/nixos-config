@@ -1,6 +1,6 @@
 # Shared network for all scratch VMs of this operator. Owned by the scratch CLI
 # through its own local state (~/.local/state/scratch/_foundation); individual
-# `scratch down` runs never touch it. Every machine has its own state, so a
+# `scrat down` runs never touch it. Every machine has its own state, so a
 # machine that finds the network already created imports it (var.adopt).
 #
 # SSH is only reachable through Identity-Aware Proxy TCP forwarding. Each VM

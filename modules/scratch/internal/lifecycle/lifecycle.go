@@ -1,4 +1,4 @@
-// Package lifecycle coordinates `scratch up`, `down` and `list`: the order of
+// Package lifecycle coordinates `scrat up`, `down` and `list`: the order of
 // steps, what is recorded after each one, and how a retry resumes. Every
 // external effect goes through the Cloud and Access interfaces.
 package lifecycle
@@ -26,7 +26,7 @@ const (
 )
 
 // Labels set on every VM and boot disk. Keys are the contract with
-// `scratch list` and with anyone auditing the project.
+// `scrat list` and with anyone auditing the project.
 const (
 	LabelManagedBy  = "managed-by"
 	LabelName       = "scratch-name"
@@ -184,7 +184,7 @@ type Service struct {
 
 // Errors callers branch on.
 var (
-	ErrTeardownPending = errors.New("a previous `scratch down` did not finish its local cleanup")
+	ErrTeardownPending = errors.New("a previous `scrat down` did not finish its local cleanup")
 	ErrSpecConflict    = errors.New("the instance already exists with different settings")
 	ErrStillExists     = errors.New("cloud resources still exist after destroy")
 	ErrLocalCleanup    = errors.New("the VM is deleted, but local cleanup failed")

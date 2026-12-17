@@ -45,7 +45,7 @@ func (s *Service) workspace(ctx context.Context, inst *state.Instance) error {
 	if !inst.StepDone(stepGitHub) {
 		err := s.loginGitHub(ctx, inst, GitHubHost)
 		if errors.Is(err, ErrNoToken) {
-			s.say("note: no GitHub token configured on this machine; private repositories clone only if the VM already has one (`scratch auth %s`)", inst.Name)
+			s.say("note: no GitHub token configured on this machine; private repositories clone only if the VM already has one (`scrat auth %s`)", inst.Name)
 		} else if err != nil {
 			return err
 		}
@@ -78,7 +78,7 @@ func (s *Service) cloneRepos(ctx context.Context, inst *state.Instance) error {
 	}
 	s.say("cloning repositories")
 	if err := s.Workspace.CloneRepos(ctx, *inst); err != nil {
-		s.say("note: %v; `scratch up %s` tries again", err, inst.Name)
+		s.say("note: %v; `scrat up %s` tries again", err, inst.Name)
 		return nil
 	}
 	inst.Bootstrap = append(inst.Bootstrap, reposKey(*inst.Source))
@@ -102,10 +102,10 @@ func (s *Service) AuthGitHub(ctx context.Context, name, hostname string) error {
 		return err
 	}
 	if !ok {
-		return fmt.Errorf("no scratch VM %q here; create it with `scratch up %s`", name, name)
+		return fmt.Errorf("no scratch VM %q here; create it with `scrat up %s`", name, name)
 	}
 	if inst.Phase != state.PhaseBootstrapped && inst.Phase != state.PhaseReady {
-		return fmt.Errorf("%w: %s is %s; run `scratch up %s` first", ErrNotReady, name, inst.Phase, name)
+		return fmt.Errorf("%w: %s is %s; run `scrat up %s` first", ErrNotReady, name, inst.Phase, name)
 	}
 	if err := s.loginGitHub(ctx, &inst, hostname); err != nil {
 		return err

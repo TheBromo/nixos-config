@@ -86,7 +86,7 @@ func (s *Service) register(ctx context.Context, inst *state.Instance) error {
 			return fmt.Errorf("rex host %s missing right after adding it", label)
 		}
 	case !ownsRexHost(*inst, h):
-		return fmt.Errorf("%w: %s (%s); remove or rename it, then run `scratch up %s` again", ErrRexLabelTaken, h.Label, strings.Join(h.Endpoints, ", "), inst.Name)
+		return fmt.Errorf("%w: %s (%s); remove or rename it, then run `scrat up %s` again", ErrRexLabelTaken, h.Label, strings.Join(h.Endpoints, ", "), inst.Name)
 	case len(h.Endpoints) != 1 || h.Endpoints[0] != endpoint:
 		s.say("repairing the endpoint of Rex host %s", label)
 		if err := s.Rex.SetEndpoint(ctx, label, endpoint); err != nil {

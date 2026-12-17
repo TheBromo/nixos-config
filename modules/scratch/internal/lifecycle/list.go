@@ -6,7 +6,7 @@ import (
 	"github.com/thebromo/nixos-config/scratch/internal/state"
 )
 
-// Row is one line of `scratch list`.
+// Row is one line of `scrat list`.
 type Row struct {
 	Name     string      `json:"name"`
 	Phase    state.Phase `json:"phase,omitempty"`

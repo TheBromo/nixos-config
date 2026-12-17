@@ -1,5 +1,5 @@
 # `self.lib.scratchHome { username, homeDirectory }` builds the scratch profile
-# for an arbitrary account; the `scratch` CLI evaluates it on the guest with the
+# for an arbitrary account; the `scrat` CLI evaluates it on the guest with the
 # account OS Login (or instance metadata) actually provides:
 #
 #   nix build --impure --expr '((builtins.getFlake "path:SRC").lib.scratchHome {

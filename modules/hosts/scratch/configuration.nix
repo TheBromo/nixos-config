@@ -14,8 +14,8 @@
       ...
     }:
     let
-      # Cloned into $HOME by `scratch up` once GitHub access is set up (see
-      # `scratch auth`); an existing checkout is never touched. The Neovim
+      # Cloned into $HOME by `scrat up` once GitHub access is set up (see
+      # `scrat auth`); an existing checkout is never touched. The Neovim
       # config is cloned to ~/.config/nvim by homeModules.nvimConfig.
       repos = {
         "Development/chipmind" = "https://github.com/chipmind/chipmind";
