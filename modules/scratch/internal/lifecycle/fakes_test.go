@@ -23,6 +23,8 @@ type fakeCloud struct {
 	applyErr   error
 	osLogin    bool
 	hostKeys   []string
+	// liveSubnets is the shared network as another machine left it.
+	liveSubnets map[string]string
 	// byDir is what each OpenTofu directory's state owns.
 	byDir map[string]string
 }
@@ -50,6 +52,14 @@ func (c *fakeCloud) OSLoginAccount(context.Context, string) (state.Account, erro
 func (c *fakeCloud) PrepareCreate(_ context.Context, spec *state.Spec, _ Defaults) error {
 	spec.Image = "image-1"
 	return nil
+}
+
+func (c *fakeCloud) LiveSubnets(context.Context, string, string) (map[string]string, error) {
+	out := map[string]string{}
+	for r, cidr := range c.liveSubnets {
+		out[r] = cidr
+	}
+	return out, nil
 }
 
 func (c *fakeCloud) ApplyFoundation(_ context.Context, _ string, f state.Foundation) (map[string]string, error) {

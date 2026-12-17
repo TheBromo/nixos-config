@@ -99,8 +99,12 @@ type Cloud interface {
 	OSLoginAccount(ctx context.Context, project string) (state.Account, error)
 	// PrepareCreate resolves the image and checks quota for a new VM.
 	PrepareCreate(ctx context.Context, spec *state.Spec, d Defaults) error
-	// ApplyFoundation creates or updates the shared network and returns the
-	// subnetwork self link per region.
+	// LiveSubnets returns the region => CIDR of the shared network's
+	// subnetworks as they exist, created from any machine.
+	LiveSubnets(ctx context.Context, project, network string) (map[string]string, error)
+	// ApplyFoundation creates or updates the shared network, adopting parts
+	// another machine created, and returns the subnetwork self link per
+	// region.
 	ApplyFoundation(ctx context.Context, dir string, f state.Foundation) (map[string]string, error)
 	// ApplyInstance creates or reconciles the VM. It refuses to delete or
 	// replace an existing VM unless allowReplace is set.

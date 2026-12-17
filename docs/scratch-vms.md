@@ -191,6 +191,13 @@ succeeds and does nothing. The shared network is never removed by `down`.
 If `~/.ssh/config` is managed by Home Manager (a symlink), add that line there
 instead (`programs.ssh.includes`); `up` stops and says so.
 
+The shared network (VPC `nixscratch`, its subnets and the IAP firewall) has its
+own state on every machine. When `up` finds it already created by another
+machine, it imports it into the local state instead of creating it again: only
+a network and firewall carrying scratch's descriptions are adopted, existing
+subnet ranges are kept, and a plan that would delete or replace any part of it
+is refused.
+
 State is local to the machine that ran `up`. A second machine sees the VMs in
 `scratch list` (from labels); with the key in 1Password it can attach to them
 (see below), but only the creating machine can `up --update` or `down` them.
@@ -306,6 +313,7 @@ to the live VM status.
 | `SSH ... not ready` | IAP or the guest is slow or broken; `scratch up NAME` retries, the log has the SSH error. |
 | `ssh scratch-NAME`: `Permission denied (publickey)` with a 1Password key | The 1Password SSH agent is off or locked, or the item is not in a vault it serves; `SSH_AUTH_SOCK="$HOME/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock" ssh-add -l` should list `scratch-NAME`. |
 | `attach`: `the VM's SSH key is not in the key store` | The VM still uses a key file; run `scratch up NAME` once on the creating Mac (with `SCRATCH_SSH_VAULT` set) to move it to 1Password. |
+| `scratch network`: `exists but was not created by scratch` | A network or firewall named `nixscratch…` exists without scratch's description; scratch never adopts or changes it. |
 | `up`/`down`: `attached here` | This Mac only attached to the VM; `scratch detach NAME` here, `up`/`down` on the creating Mac. |
 | `bootstrap step X` failed | `scratch up NAME` resumes at X on the same VM. Logs on the guest side are in the operation log. |
 | `a Rex host with this label exists` | Somebody else's host is called `scratch-NAME`; rename or remove it in Rex, then `up` again. |

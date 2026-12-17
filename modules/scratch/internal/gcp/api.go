@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -307,6 +308,65 @@ func (a api) listOwned(ctx context.Context, project, label string) ([]instanceRe
 		}
 		for _, scope := range r.Items {
 			out = append(out, scope.Instances...)
+		}
+		if r.NextPageToken == "" {
+			return out, nil
+		}
+		next = r.NextPageToken
+	}
+}
+
+// described is the part of a network or firewall scratch checks ownership by.
+type described struct {
+	Description string `json:"description"`
+}
+
+func (a api) network(ctx context.Context, project, name string) (described, error) {
+	var r described
+	err := a.do(ctx, http.MethodGet, fmt.Sprintf("%s/projects/%s/global/networks/%s", computeAPI, project, name), nil, &r)
+	return r, err
+}
+
+func (a api) firewall(ctx context.Context, project, name string) (described, error) {
+	var r described
+	err := a.do(ctx, http.MethodGet, fmt.Sprintf("%s/projects/%s/global/firewalls/%s", computeAPI, project, name), nil, &r)
+	return r, err
+}
+
+type subnetworkResource struct {
+	Name        string `json:"name"`
+	Network     string `json:"network"`
+	Region      string `json:"region"`
+	IPCidrRange string `json:"ipCidrRange"`
+}
+
+// subnetworks lists the subnetworks of the network in every region.
+func (a api) subnetworks(ctx context.Context, project, network string) ([]subnetworkResource, error) {
+	var out []subnetworkResource
+	next := ""
+	for {
+		// The API stores the network as a www.googleapis.com URL, so match its
+		// path only.
+		q := url.Values{"filter": {fmt.Sprintf(`network eq .*/projects/%s/global/networks/%s`, project, network)}}
+		if next != "" {
+			q.Set("pageToken", next)
+		}
+		var r struct {
+			Items map[string]struct {
+				Subnetworks []subnetworkResource `json:"subnetworks"`
+			} `json:"items"`
+			NextPageToken string `json:"nextPageToken"`
+		}
+		if err := a.do(ctx, http.MethodGet, fmt.Sprintf("%s/projects/%s/aggregated/subnetworks?%s", computeAPI, project, q.Encode()), nil, &r); err != nil {
+			return nil, err
+		}
+		suffix := fmt.Sprintf("/projects/%s/global/networks/%s", project, network)
+		for _, scope := range r.Items {
+			for _, sub := range scope.Subnetworks {
+				if strings.HasSuffix(sub.Network, suffix) {
+					out = append(out, sub)
+				}
+			}
 		}
 		if r.NextPageToken == "" {
 			return out, nil

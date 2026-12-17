@@ -1,6 +1,7 @@
 # Shared network for all scratch VMs of this operator. Owned by the scratch CLI
 # through its own local state (~/.local/state/scratch/_foundation); individual
-# `scratch down` runs never touch it.
+# `scratch down` runs never touch it. Every machine has its own state, so a
+# machine that finds the network already created imports it (var.adopt).
 #
 # SSH is only reachable through Identity-Aware Proxy TCP forwarding. Each VM
 # gets an ephemeral external IP for outbound package and cache downloads; no
@@ -38,6 +39,34 @@ variable "subnets" {
 variable "target_tag" {
   type        = string
   description = "Network tag carried by every scratch VM."
+}
+
+variable "adopt" {
+  type = object({
+    network  = bool
+    firewall = bool
+    subnets  = list(string)
+  })
+  default     = { network = false, firewall = false, subnets = [] }
+  description = "Existing scratch resources missing from this state (created from another machine) to import. The CLI checks they are scratch's before listing them."
+}
+
+import {
+  for_each = var.adopt.network ? toset([var.network]) : toset([])
+  to       = google_compute_network.scratch
+  id       = "projects/${var.project}/global/networks/${each.value}"
+}
+
+import {
+  for_each = toset(var.adopt.subnets)
+  to       = google_compute_subnetwork.scratch[each.value]
+  id       = "projects/${var.project}/regions/${each.value}/subnetworks/${var.network}-${each.value}"
+}
+
+import {
+  for_each = var.adopt.firewall ? toset(["${var.network}-iap-ssh"]) : toset([])
+  to       = google_compute_firewall.iap_ssh
+  id       = "projects/${var.project}/global/firewalls/${each.value}"
 }
 
 locals {

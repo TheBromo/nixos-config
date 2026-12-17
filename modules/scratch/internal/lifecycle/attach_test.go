@@ -139,3 +139,23 @@ func TestDetachWorksAfterTheVMIsGone(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestUpAdoptsTheNetworkAnotherMachineCreated(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	// The other machine created the network with two regions.
+	f.cloud.liveSubnets = map[string]string{"europe-west6": "10.88.0.0/24", "us-central1": "10.88.1.0/24"}
+	if _, err := f.svc.Up(context.Background(), "exp", UpOptions{Spec: state.Spec{Zone: "europe-west1-b"}}); err != nil {
+		t.Fatal(err)
+	}
+	found, _, err := f.svc.Store.LoadFoundation()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"europe-west6": "10.88.0.0/24", "us-central1": "10.88.1.0/24", "europe-west1": "10.88.2.0/24"}
+	for r, c := range want {
+		if found.Subnets[r] != c {
+			t.Fatalf("subnets %v, want %v", found.Subnets, want)
+		}
+	}
+}

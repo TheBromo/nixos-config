@@ -160,15 +160,156 @@ type foundationVars struct {
 	Network   string            `json:"network"`
 	Subnets   map[string]string `json:"subnets"`
 	TargetTag string            `json:"target_tag"`
+	Adopt     adoption          `json:"adopt"`
 }
 
-// ApplyFoundation implements lifecycle.Cloud.
+// adoption lists existing resources the state lacks, to import.
+type adoption struct {
+	Network  bool     `json:"network"`
+	Firewall bool     `json:"firewall"`
+	Subnets  []string `json:"subnets"`
+}
+
+// Descriptions the foundation configuration sets; an existing network or
+// firewall without them is not scratch's and is never adopted.
+const (
+	networkDescription  = "Scratch VMs, owned by the scratch CLI of nixos-config."
+	firewallDescription = "SSH to scratch VMs, only through IAP TCP forwarding."
+)
+
+// ErrForeignNetwork means a network or firewall with scratch's name exists
+// but was not created by scratch.
+var ErrForeignNetwork = errors.New("exists but was not created by scratch")
+
+// LiveSubnets implements lifecycle.Cloud.
+func (c *Cloud) LiveSubnets(ctx context.Context, project, network string) (map[string]string, error) {
+	if _, err := c.ownedNetwork(ctx, project, network); err != nil {
+		return nil, err
+	}
+	subs, err := c.api().subnetworks(ctx, project, network)
+	if err != nil {
+		return nil, fmt.Errorf("listing the subnetworks of %s: %w", network, err)
+	}
+	out := map[string]string{}
+	for _, sub := range subs {
+		region := path.Base(sub.Region)
+		if sub.Name == network+"-"+region {
+			out[region] = sub.IPCidrRange
+		}
+	}
+	return out, nil
+}
+
+// ownedNetwork reports whether the network exists, failing if it is not
+// scratch's.
+func (c *Cloud) ownedNetwork(ctx context.Context, project, network string) (bool, error) {
+	n, err := c.api().network(ctx, project, network)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return false, nil
+	case err != nil:
+		return false, fmt.Errorf("reading network %s: %w", network, err)
+	case n.Description != networkDescription:
+		return false, fmt.Errorf("network %s %w (description %q); scratch leaves it alone", network, ErrForeignNetwork, n.Description)
+	}
+	return true, nil
+}
+
+// adoption finds the foundation resources that exist in the project but not
+// in the local state: another machine created them.
+func (c *Cloud) adoption(ctx context.Context, dir string, f state.Foundation) (adoption, error) {
+	a := adoption{Subnets: []string{}}
+	managed, err := c.stateAddresses(ctx, dir)
+	if err != nil {
+		return a, err
+	}
+	if !managed["google_compute_network.scratch"] {
+		if a.Network, err = c.ownedNetwork(ctx, f.Project, f.Network); err != nil {
+			return a, err
+		}
+	}
+	if !managed["google_compute_firewall.iap_ssh"] {
+		name := f.Network + "-iap-ssh"
+		fw, err := c.api().firewall(ctx, f.Project, name)
+		switch {
+		case errors.Is(err, ErrNotFound):
+		case err != nil:
+			return a, fmt.Errorf("reading firewall %s: %w", name, err)
+		case fw.Description != firewallDescription:
+			return a, fmt.Errorf("firewall %s %w (description %q); scratch leaves it alone", name, ErrForeignNetwork, fw.Description)
+		default:
+			a.Firewall = true
+		}
+	}
+	live, err := c.api().subnetworks(ctx, f.Project, f.Network)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return a, fmt.Errorf("listing the subnetworks of %s: %w", f.Network, err)
+	}
+	for _, sub := range live {
+		region := path.Base(sub.Region)
+		if _, wanted := f.Subnets[region]; wanted && sub.Name == f.Network+"-"+region &&
+			!managed[fmt.Sprintf("google_compute_subnetwork.scratch[%q]", region)] {
+			a.Subnets = append(a.Subnets, region)
+		}
+	}
+	return a, nil
+}
+
+// stateAddresses lists the resources in the local state; none without one.
+func (c *Cloud) stateAddresses(ctx context.Context, dir string) (map[string]bool, error) {
+	addresses := map[string]bool{}
+	if _, err := os.Stat(filepath.Join(dir, "terraform.tfstate")); errors.Is(err, os.ErrNotExist) {
+		return addresses, nil
+	}
+	out, err := c.tofu(ctx, dir, true, "show", "-json")
+	if err != nil {
+		return nil, err
+	}
+	var st struct {
+		Values struct {
+			RootModule struct {
+				Resources []struct {
+					Address string `json:"address"`
+				} `json:"resources"`
+			} `json:"root_module"`
+		} `json:"values"`
+	}
+	if err := json.Unmarshal(out, &st); err != nil {
+		return nil, fmt.Errorf("decoding the foundation state: %w", err)
+	}
+	for _, r := range st.Values.RootModule.Resources {
+		addresses[r.Address] = true
+	}
+	return addresses, nil
+}
+
+// ApplyFoundation implements lifecycle.Cloud. It imports what another
+// machine created and refuses any plan that deletes or replaces something:
+// the network is shared by every VM.
 func (c *Cloud) ApplyFoundation(ctx context.Context, dir string, f state.Foundation) (map[string]string, error) {
-	vars := foundationVars{Project: f.Project, Network: f.Network, Subnets: f.Subnets, TargetTag: lifecycle.TargetTag}
+	vars := foundationVars{Project: f.Project, Network: f.Network, Subnets: f.Subnets, TargetTag: lifecycle.TargetTag, Adopt: adoption{Subnets: []string{}}}
 	if err := c.prepare(ctx, dir, tofu.Foundation, "foundation", vars); err != nil {
 		return nil, err
 	}
-	if _, err := c.tofu(ctx, dir, false, "apply", "-auto-approve", "-var-file="+varsFile); err != nil {
+	adopt, err := c.adoption(ctx, dir, f)
+	if err != nil {
+		return nil, err
+	}
+	vars.Adopt = adopt
+	if err := c.writeVars(dir, vars); err != nil {
+		return nil, err
+	}
+	if _, err := c.tofu(ctx, dir, false, "plan", "-var-file="+varsFile, "-out="+planFile); err != nil {
+		return nil, err
+	}
+	destructive, err := c.planDeletes(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	if destructive {
+		return nil, ErrFoundationWouldChange
+	}
+	if _, err := c.tofu(ctx, dir, false, "apply", "-auto-approve", planFile); err != nil {
 		return nil, err
 	}
 	var subnets map[string]string
@@ -177,6 +318,10 @@ func (c *Cloud) ApplyFoundation(ctx context.Context, dir string, f state.Foundat
 	}
 	return subnets, nil
 }
+
+// ErrFoundationWouldChange means applying would delete or replace part of
+// the shared network.
+var ErrFoundationWouldChange = errors.New("applying would delete or replace part of the shared scratch network; check the plan in the log")
 
 type instanceVars struct {
 	Project     string            `json:"project"`
@@ -399,6 +544,13 @@ func (c *Cloud) prepare(ctx context.Context, dir string, files fs.FS, sub string
 			return fmt.Errorf("writing %s: %w", name, err)
 		}
 	}
+	if err := c.writeVars(dir, vars); err != nil {
+		return err
+	}
+	return c.init(ctx, dir)
+}
+
+func (c *Cloud) writeVars(dir string, vars any) error {
 	data, err := json.MarshalIndent(vars, "", "  ")
 	if err != nil {
 		return fmt.Errorf("encoding variables: %w", err)
@@ -406,7 +558,7 @@ func (c *Cloud) prepare(ctx context.Context, dir string, files fs.FS, sub string
 	if err := os.WriteFile(filepath.Join(dir, varsFile), data, 0o600); err != nil {
 		return fmt.Errorf("writing variables: %w", err)
 	}
-	return c.init(ctx, dir)
+	return nil
 }
 
 func (c *Cloud) init(ctx context.Context, dir string) error {
