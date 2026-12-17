@@ -25,7 +25,6 @@
           pkgs.docker-client
           dockerCredentialDesktop
           pkgs.git-lfs
-          pkgs.git-crypt
           pkgs.openvscode-server
           chipmindPython
           pkgs.poetry

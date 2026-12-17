@@ -17,6 +17,7 @@
         (self.lib.nixSettingsModule { trustedUser = false; })
         self.homeModules.headless
         self.homeModules.darwinTools
+        self.homeModules.gitCrypt
         self.homeModules.tmux
         self.homeModules.antigravity
         self.homeModules.rex
