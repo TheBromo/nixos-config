@@ -41,9 +41,6 @@
         # systemd user service. The workstation's homeModules.rex only works
         # on macOS.
         inputs.rex.homeManagerModules.default
-        # The Ctrl+F project switcher. On the VM it opens sessions on the
-        # VM's own Rex server.
-        self.homeModules.wsswitch
       ];
 
       # The Docker command line tools, with buildx and compose. The daemon

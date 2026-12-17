@@ -98,10 +98,11 @@ its containers and starts privileged ones, which rootless Docker could not do
 the Nix store). Membership in `docker` is root-equivalent on the VM, like the
 account's passwordless sudo already is.
 
-Ctrl+F in zsh opens `wsswitch`, the project picker: it lists `~/Development`
-and the worktrees, and opens or selects a Rex session for the choice on the
-VM's own server. Selecting it in the Rex app needs Remote Control on in the
-app, as on the Mac.
+Ctrl+F at a shell prompt in the Rex app opens its folder picker
+(`modules/home-manager/rex/open-folder.lua`): choose the VM, then a folder in
+`~/Development` or a worktree, and the app opens or selects the session for it.
+The picker runs on the Mac, so the VM needs nothing installed for it. Switching
+to the session needs Remote Control on in the app.
 
 ### Rex registration
 

@@ -21,7 +21,6 @@
         self.homeModules.antigravity
         self.homeModules.rex
         self.homeModules.t3code
-        self.homeModules.wsswitch
         (self.lib.ghosttyModule { isDarwin = true; })
         self.homeModules.TX-02
         self.homeModules.zedCyberdream

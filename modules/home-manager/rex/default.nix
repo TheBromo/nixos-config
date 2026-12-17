@@ -8,6 +8,7 @@
       ...
     }:
     let
+      rexBin = "${config.home.homeDirectory}/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex";
       branchLabelScript = pkgs.replaceVars ./branch-label.lua {
         git = lib.getExe pkgs.git;
         worktrees = config.worktrees.directory;
@@ -18,6 +19,13 @@
         rev = "f119e181a27030efda5a167e46fb58de4201ccbe"; # v0.1.1
         hash = "sha256-P+4IDFWcKsQe/UGX/eZqBAjQaodAtI7gqwHwYA4Xu+E=";
       };
+      # Shared by the two actions below.
+      machines = pkgs.replaceVars ./machines.lua {
+        inherit rexBin;
+        localServer = "unix://${config.home.homeDirectory}/Library/Application%20Support/rex/server.sock";
+      };
+      newWorktree = pkgs.replaceVars ./new-worktree.lua { inherit machines; };
+      openFolder = pkgs.replaceVars ./open-folder.lua { inherit machines; };
       darkThemeId = (builtins.head (lib.importJSON ./themes.json)).id;
 
       # Every setting Rex's settings UI writes to com.superlogical.rex.
@@ -80,13 +88,15 @@
     {
       imports = [ self.homeModules.rexAgentHooks ];
 
-      xdg.configFile."rex/init.lua".source = pkgs.replaceVars ./init.lua { inherit rexNavigator; };
+      xdg.configFile."rex/init.lua".source = pkgs.replaceVars ./init.lua {
+        inherit rexNavigator newWorktree openFolder;
+      };
 
       launchd.agents.rex-branch-label = {
         enable = true;
         config = {
           ProgramArguments = [
-            "${config.home.homeDirectory}/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"
+            rexBin
             "do"
             "--autostart=false"
             "${branchLabelScript}"
