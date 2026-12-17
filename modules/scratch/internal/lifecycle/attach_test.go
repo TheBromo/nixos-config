@@ -8,8 +8,8 @@ import (
 	"github.com/thebromo/nixos-config/scratch/internal/state"
 )
 
-// twoMacs is a VM created by one machine and a second machine sharing its
-// project and key store but nothing local.
+// twoMacs returns two machines: the creator, which has created a VM, and
+// another one that shares its project and key store but has no local state.
 func twoMacs(t *testing.T) (creator, other fixture) {
 	t.Helper()
 	creator, other = newFixture(t), newFixture(t)

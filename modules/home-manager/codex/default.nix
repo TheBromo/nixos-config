@@ -10,7 +10,8 @@
     let
       llmAgents = self.lib.llmAgents pkgs;
       home = config.home.homeDirectory;
-      # The default CODEX_HOME; paths below must be absolute.
+      # Codex's default config folder (CODEX_HOME). Codex needs the paths
+      # below to be absolute, so they are built from the home directory.
       codexHome = "${home}/.codex";
       # Kept out of the repo and the store; created by hand (see azure below).
       azureKeyFile = "${config.xdg.configHome}/azure-openai/api-key";

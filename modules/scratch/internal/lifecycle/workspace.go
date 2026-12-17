@@ -8,19 +8,23 @@ import (
 	"github.com/thebromo/nixos-config/scratch/internal/state"
 )
 
-// Workspace sets up the account's GitHub access and checkouts on a guest.
+// Workspace sets up GitHub access and the repository checkouts for the
+// account on a guest.
 type Workspace interface {
-	// LoginGitHub stores a token for gh, and git through gh.
+	// LoginGitHub logs gh on the guest in to hostname with token. git uses
+	// gh to get credentials, so git can use the token too.
 	LoginGitHub(ctx context.Context, inst state.Instance, hostname, token string) error
-	// CloneRepos clones the profile's repository list (~/.config/scratch/
-	// repos) where nothing exists yet; ErrReposMissing if some failed.
+	// CloneRepos clones each repository listed by the profile in
+	// ~/.config/scratch/repos whose path does not exist yet. It returns
+	// ErrReposMissing if some clones failed.
 	CloneRepos(ctx context.Context, inst state.Instance) error
 }
 
-// TokenSource reads a token for hostname on the operator's machine.
+// TokenSource reads the GitHub token for hostname on the operator's
+// machine.
 type TokenSource func(ctx context.Context, hostname string) (string, error)
 
-// Errors of the workspace stage.
+// Errors of the workspace step.
 var (
 	// ErrNoToken means no GitHub token is configured on this machine.
 	ErrNoToken = errors.New("no GitHub token stored")
@@ -28,19 +32,23 @@ var (
 	ErrReposMissing = errors.New("some repositories could not be cloned")
 )
 
-// GitHubHost is the host `up` logs in to and the repositories come from.
+// GitHubHost is the GitHub host that `up` logs in to and that the
+// repositories are cloned from.
 const GitHubHost = "github.com"
 
-// stepGitHub records that the guest has a token for GitHubHost; it is
-// handed over once, so later runs of `up` don't ask for the token again.
+// stepGitHub marks in Instance.Bootstrap that the guest has a token for
+// GitHubHost. The token is handed over only once, so later runs of `up`
+// don't ask for it again.
 const stepGitHub = "github"
 
+// reposKey marks in Instance.Bootstrap that the repositories listed by the
+// snapshot src are cloned.
 func reposKey(src state.Source) string { return "repos@" + src.ID() }
 
-// workspace runs after the bootstrap: it hands the guest a GitHub token,
-// once, if one is configured, then clones the listed repositories. Clone
-// failures are reported, not fatal: the VM is usable and the next `up`
-// retries them.
+// workspace runs after the bootstrap. It hands the guest a GitHub token once,
+// if one is configured, then clones the listed repositories. A failed clone
+// is reported but does not stop `up`: the VM is usable, and the next `up`
+// tries again.
 func (s *Service) workspace(ctx context.Context, inst *state.Instance) error {
 	if !inst.StepDone(stepGitHub) {
 		err := s.loginGitHub(ctx, inst, GitHubHost)
@@ -53,6 +61,9 @@ func (s *Service) workspace(ctx context.Context, inst *state.Instance) error {
 	return s.cloneRepos(ctx, inst)
 }
 
+// loginGitHub reads the token for hostname on this machine and logs gh on
+// the guest in with it. It returns ErrNoToken when no token source is
+// configured.
 func (s *Service) loginGitHub(ctx context.Context, inst *state.Instance, hostname string) error {
 	if s.GitHubToken == nil {
 		return ErrNoToken
@@ -72,6 +83,8 @@ func (s *Service) loginGitHub(ctx context.Context, inst *state.Instance, hostnam
 	return s.save(inst)
 }
 
+// cloneRepos clones the listed repositories unless that is already marked as
+// done for the current snapshot. A failure only prints a note.
 func (s *Service) cloneRepos(ctx context.Context, inst *state.Instance) error {
 	if inst.Source == nil || inst.StepDone(reposKey(*inst.Source)) {
 		return nil
@@ -85,9 +98,12 @@ func (s *Service) cloneRepos(ctx context.Context, inst *state.Instance) error {
 	return s.save(inst)
 }
 
-// AuthGitHub logs gh on the guest in to hostname with a fresh token, then
-// clones what is still missing. It holds the instance lock, so it cannot
-// race `down`, and reads the token only once the VM is bootstrapped.
+// AuthGitHub implements `scrat auth`. It logs gh on the guest in to hostname
+// with a fresh token, then, for GitHubHost, clones the repositories that are
+// still missing. It holds the instance lock, so it cannot run at the same
+// time as `down`. It reads the token only after checking that the VM is
+// bootstrapped.
+
 func (s *Service) AuthGitHub(ctx context.Context, name, hostname string) error {
 	if err := state.ValidateName(name); err != nil {
 		return err

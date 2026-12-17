@@ -9,40 +9,48 @@ import (
 	"github.com/thebromo/nixos-config/scratch/internal/state"
 )
 
-// RexHost is one entry of `rex hosts`.
+// RexHost is one entry of the Rex host list, as `rex hosts` shows it.
 type RexHost struct {
 	ID        string
 	Label     string
 	Endpoints []string
 }
 
-// Rex is the operator's Rex host list and the remote servers it reaches.
+// Rex manages the operator's list of Rex hosts and runs commands on the Rex
+// servers they point to. Hosts are found by label.
 type Rex interface {
+	// Hosts returns the operator's Rex hosts.
 	Hosts(ctx context.Context) ([]RexHost, error)
+	// Add adds a host that reaches its server at endpoint.
 	Add(ctx context.Context, label, endpoint string) error
+	// SetEndpoint sets the endpoint of a host to endpoint.
 	SetEndpoint(ctx context.Context, label, endpoint string) error
+	// Remove deletes a host from the list.
 	Remove(ctx context.Context, label string) error
-	// Run starts command in a throwaway session on the host's server.
-	Run(ctx context.Context, label, command string) error
-	// EndRun ends that session, best effort.
-	EndRun(ctx context.Context, label string)
+	// StartProbe starts command in a short-lived session on the host's server.
+	StartProbe(ctx context.Context, label, command string) error
+	// EndProbe ends the session that StartProbe started. Errors are ignored.
+	EndProbe(ctx context.Context, label string)
 }
 
-// ProbeReader reads back what the Rex probe wrote on the guest, over SSH.
+// ProbeReader reads, over SSH, the value that the Rex check wrote on the
+// guest.
 type ProbeReader interface {
 	ReadProbe(ctx context.Context, inst state.Instance) (string, error)
 }
 
-// ErrRexLabelTaken means a Rex host with the alias label exists and is not
-// one this CLI created.
+// ErrRexLabelTaken means that a Rex host with the instance's label exists
+// but scratch did not create it, so scratch leaves it alone.
 var ErrRexLabelTaken = errors.New("a Rex host with this label exists and was not added by scratch")
 
-// ProbeFile is where the Rex probe writes its nonce, relative to $HOME.
+// ProbeFile is the file, relative to $HOME on the guest, where the Rex check
+// writes its random value.
 const ProbeFile = ".local/state/scratch/rex-probe"
 
+// rexEndpoint is the Rex endpoint of inst. It goes through the SSH alias.
 func rexEndpoint(inst state.Instance) string { return "ssh://" + inst.SSHAlias }
 
-// findRexHost returns the host labeled like inst, ignoring case as Rex does.
+// findRexHost returns the host with label, ignoring case as Rex does.
 func findRexHost(hosts []RexHost, label string) (RexHost, bool) {
 	for _, h := range hosts {
 		if strings.EqualFold(h.Label, label) {
@@ -52,11 +60,13 @@ func findRexHost(hosts []RexHost, label string) (RexHost, bool) {
 	return RexHost{}, false
 }
 
-// ownsRexHost reports whether h is the host for this instance: the recorded
-// ID, or exactly our single endpoint. The endpoint is the SSH alias scratch
-// manages, so a host reaching only it points at this VM whoever created it.
-// That covers the copy made in the Rex app, which has its own ID: the app
-// does not show hosts added with `rex hosts add`, so it must be added there.
+// ownsRexHost reports whether h is the Rex host of inst. That is the case if
+// h has the recorded ID, or if its only endpoint is the instance's endpoint.
+// That endpoint goes through the SSH alias that scratch manages, so a host
+// with only that endpoint reaches this VM, whoever added it. This covers a
+// host added by hand in the Rex app, which gets its own ID. The app does not
+// show hosts added with `rex hosts add`, so the operator has to add the host
+// there too.
 func ownsRexHost(inst state.Instance, h RexHost) bool {
 	if inst.Artifacts.RexHostID != "" && h.ID == inst.Artifacts.RexHostID {
 		return true
@@ -64,8 +74,10 @@ func ownsRexHost(inst state.Instance, h RexHost) bool {
 	return len(h.Endpoints) == 1 && h.Endpoints[0] == rexEndpoint(inst)
 }
 
-// register adds, adopts or repairs the Rex host, then proves a command runs
-// through it. It never touches a host somebody else created.
+// register makes sure the instance has a working Rex host. It adds the host
+// if it is missing, takes over a matching host added in the Rex app, or
+// resets an edited endpoint. Then it checks that a command runs through the
+// host. It never changes a host that somebody else created.
 func (s *Service) register(ctx context.Context, inst *state.Instance) error {
 	label, endpoint := inst.SSHAlias, rexEndpoint(*inst)
 	hosts, err := s.Rex.Hosts(ctx)
@@ -100,19 +112,21 @@ func (s *Service) register(ctx context.Context, inst *state.Instance) error {
 	return s.probeRex(ctx, inst)
 }
 
-// probeRex runs a real command through the Rex host and reads its result back
-// over SSH. `rex hosts check` is not enough: it succeeds for unreachable hosts.
+// probeRex runs a real command through the Rex host that writes a random
+// value on the guest, then reads the value back over SSH. `rex hosts check`
+// is not enough, because it also succeeds for hosts it cannot reach. Once
+// the check passes, the instance is ready.
 func (s *Service) probeRex(ctx context.Context, inst *state.Instance) error {
 	nonce := s.NewGeneration()
 	s.say("checking a command through Rex host %s", inst.SSHAlias)
 	command := fmt.Sprintf(`mkdir -p "$HOME/%s" && printf %%s %s > "$HOME/%s"`, ProbeFile[:strings.LastIndex(ProbeFile, "/")], nonce, ProbeFile)
 	var lastErr error
 	err := s.poll(ctx, s.SSHTimeout, func() (bool, error) {
-		if lastErr = s.Rex.Run(ctx, inst.SSHAlias, command); lastErr != nil {
+		if lastErr = s.Rex.StartProbe(ctx, inst.SSHAlias, command); lastErr != nil {
 			return false, nil //nolint:nilerr // retried until the timeout, then reported
 		}
 		got, err := s.Probe.ReadProbe(ctx, *inst)
-		s.Rex.EndRun(ctx, inst.SSHAlias)
+		s.Rex.EndProbe(ctx, inst.SSHAlias)
 		if err != nil || got != nonce {
 			lastErr = fmt.Errorf("probe result %q, want %q: %w", got, nonce, err)
 			return false, nil
@@ -125,8 +139,9 @@ func (s *Service) probeRex(ctx context.Context, inst *state.Instance) error {
 	return s.advanceTo(inst, state.PhaseReady, "rex host "+inst.Artifacts.RexHostID)
 }
 
-// unregister removes the Rex host if it is ours; a foreign host with the
-// same label is left alone.
+// unregister removes the instance's Rex host. A host with the same label
+// that scratch did not create is left alone.
+
 func (s *Service) unregister(ctx context.Context, inst *state.Instance) error {
 	hosts, err := s.Rex.Hosts(ctx)
 	if err != nil {

@@ -1,3 +1,12 @@
+# wsswitch: pick a project and switch the Rex app to its session.
+#
+# Lists the folders in ~/Development, every agent worktree and the Neovim
+# config, and lets you pick one with fzf. Then it finds the Rex session for
+# that project, creates it with a shell tab if there is none, and tells the
+# connected Rex app to select it. With DIRECTORY, it skips the picker and
+# uses that folder.
+#
+# The @...@ placeholders are filled in by Nix (see default.nix).
 usage() {
   printf 'Usage: wsswitch [DIRECTORY]\n' >&2
 }
@@ -5,17 +14,20 @@ usage() {
 rex_bin=@rex_bin@
 rex_server=@rex_server@
 
-# Ignore inherited remote server routing: this picker is machine-local.
+# Always talk to this machine's own Rex server, even if the environment points
+# the rex CLI at a remote one.
 rex_local() {
   "$rex_bin" --server "$rex_server" "$@"
 }
 
 worktree_root=@worktree_root@
-# Existing worktrees keep their paths while their sessions finish.
+# Worktrees created under the old location stay there until their sessions
+# are done, so list them too.
 legacy_worktree_root=@legacy_worktree_root@
 state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/wsswitch"
 
-# Projects, then every agent worktree as <repo>/<name>.
+# Prints the folders to choose from: the projects in ~/Development, every
+# agent worktree (<root>/<repo>/<name>) and the Neovim config.
 list_projects() {
   @find@ "$HOME/Development" -mindepth 1 -maxdepth 1 -type d ! -path "$worktree_root" ! -path "$legacy_worktree_root"
   if [[ -d "$worktree_root" ]]; then
@@ -27,8 +39,10 @@ list_projects() {
   printf '%s\n' "$HOME/.config/nvim"
 }
 
-# Rex sessions don't report a directory, so the label identifies the project.
-# Worktrees keep their repo in the label: names like "main" repeat.
+# Prints the session label for a folder. Rex sessions do not report their
+# folder, so the label is how a project's session is found. Worktree labels
+# include the repository ("repo/name"), because names like "main" repeat
+# across repositories.
 session_label() {
   if [[ $1 == "$worktree_root"/*/* ]]; then
     printf '%s\n' "${1#"$worktree_root"/}"
@@ -39,7 +53,8 @@ session_label() {
   fi
 }
 
-# Prints the ID of the project's session, creating it with a shell tab first.
+# Prints the ID of the project's session. If there is none yet, it first
+# creates one with a shell tab, in that folder.
 open_session() {
   local selected
   local label
@@ -53,8 +68,10 @@ open_session() {
   fi
   selected=$(@realpath@ "$1")
   label=$(session_label "$selected")
-  # The Rex branch-label script relabels sessions, so remember the session ID
-  # per project and match the label only as a fallback.
+  # Rex's branch-label script (modules/home-manager/rex) renames worktree
+  # sessions after their git branch, so the label alone is not reliable.
+  # Remember each project's session ID in a file and fall back to the label
+  # only when that ID is gone.
   id_file="$state_dir/${label//\//%}"
   saved_id=""
   [[ -r "$id_file" ]] && read -r saved_id < "$id_file"
@@ -80,8 +97,9 @@ open_session() {
 }
 
 (( $# <= 1 )) || { usage; exit 2; }
-# Remote apps can attach to the local server too. Only target a Unix-socket
-# app connection, preferring the newest if an app reconnect left duplicates.
+# Find the Rex app connected to this server. Apps on other devices can
+# connect too, so only consider an app connected through the local Unix
+# socket. If a reconnect left more than one, use the newest.
 client_id=$(
   rex_local client ls --json \
     | @jq@ -er '[.clients[] | select(
@@ -97,8 +115,9 @@ else
 fi
 [[ -n "$selected" ]] || exit 0
 session_id=$(open_session "$selected")
-# The app only takes actions from the CLI with Remote Control on, in Rex's
-# settings under Rex Server. Rex's own key actions can't run fzf: the app
-# handles no keys while one runs.
+# Ask the app to show the session. The app accepts this only when Remote
+# Control is on (Rex settings, under Rex Server). If it refuses, print a hint.
+# This picker is a shell key binding rather than a Rex key action, because
+# the app ignores all keys while a key action runs, so fzf could not work.
 rex_local --client "$client_id" "do" session.select session_id="$session_id" \
   || printf "Session '%s' is ready; select it in Rex.\n" "$(session_label "$selected")" >&2

@@ -1,12 +1,17 @@
 #!/bin/sh
-# Logs gh in to HOSTNAME with the token on stdin. Home Manager already makes
-# gh the git credential helper for github.com, so git uses it too. The token
-# goes to ~/.config/gh/hosts.yml (mode 0600): there is no keyring on the VM.
+# Logs the GitHub CLI (gh) in to HOSTNAME with the token read from stdin.
+# Home Manager already sets gh as git's credential helper for github.com, so
+# git uses the same token. The VM has no keyring, so the token is stored in
+# ~/.config/gh/hosts.yml, readable only by the account (mode 0600).
+# Running it again replaces the stored token.
 #
-# Home Manager owns config.yml as a read-only store link, and `gh auth login`
-# rewrites it on every save. So the login runs against a private copy of the
-# config directory, and only the resulting hosts.yml is moved into place.
+# Home Manager manages config.yml as a read-only link into the Nix store, but
+# `gh auth login` rewrites that file whenever it saves. So the login runs
+# against a temporary copy of the config directory, and only the new
+# hosts.yml is moved into place.
+#
 # Usage: github.sh HOSTNAME < token
+#   HOSTNAME  the GitHub host, for example github.com
 set -eu
 host=$1
 PATH="$HOME/.nix-profile/bin:$PATH"

@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
-# Builds the scratch Home Manager profile for this account and activates it.
+# Builds the scratch Home Manager profile for this account from the uploaded
+# source snapshot, then activates it. Running it again with the same ID
+# activates the same profile again and changes nothing.
+#
 # Usage: activate.sh ID
+#   ID  the source snapshot, unpacked by source.sh
 set -euo pipefail
 # shellcheck source=/dev/null
 . /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh
@@ -8,8 +12,9 @@ export SCRATCH_SRC="$HOME/.local/share/scratch/source/$1"
 export SCRATCH_USER="$USER" SCRATCH_HOME="$HOME"
 # The ${...} below are Nix, not shell.
 # shellcheck disable=SC2016
-# --impure only for getFlake on a path and the account; the flake itself is
-# evaluated from its own flake.lock.
+# --impure is needed only to read the source path and the account from the
+# environment. The flake itself still uses the versions pinned in its
+# flake.lock.
 out=$(nix build --no-link --print-out-paths --impure --expr '
   let
     env = builtins.getEnv;
@@ -20,5 +25,6 @@ out=$(nix build --no-link --print-out-paths --impure --expr '
     homeDirectory = env "SCRATCH_HOME";
   }).activationPackage
 ')
-# Ubuntu's skeleton dotfiles would block activation; keep them as backups.
+# Ubuntu creates default dotfiles (such as ~/.bashrc) for new accounts.
+# Home Manager refuses to overwrite them, so move them aside as *.pre-scratch.
 HOME_MANAGER_BACKUP_EXT=pre-scratch "$out/activate"

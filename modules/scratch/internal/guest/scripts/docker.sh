@@ -1,12 +1,20 @@
 #!/usr/bin/env bash
-# Runs the Docker daemon from the deployed source's nixpkgs as a root system
-# service, with the socket at /var/run/docker.sock (Chipmind mounts it into
-# its containers), and puts the account in the docker group. Rootless Docker
-# is no option: Ubuntu's AppArmor blocks user namespaces for binaries in the
-# Nix store, and Chipmind needs privileged containers.
-# The profile link under /nix/var/nix/profiles keeps dockerd from garbage
-# collection; a new source with the same Docker changes nothing.
+# Installs Docker from the snapshot's nixpkgs and runs its daemon as the root
+# system service docker.service, with the socket at /var/run/docker.sock.
+# It also adds the account to the docker group, so it can use Docker without
+# sudo.
+#
+# Docker runs as root because Chipmind mounts the socket into its containers
+# and starts privileged containers. Rootless Docker cannot do that, and
+# Ubuntu's AppArmor blocks the user namespaces it would need for programs in
+# the Nix store.
+#
+# Running it again is safe. The daemon restarts only when the Docker build or
+# the service file changed. A new snapshot with the same Docker version
+# changes nothing.
+#
 # Usage: docker.sh ID
+#   ID  the source snapshot, unpacked by source.sh
 set -euo pipefail
 # shellcheck source=/dev/null
 . /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh
@@ -19,6 +27,8 @@ out=$(nix build --no-link --print-out-paths --impure --expr '
     .inputs.nixpkgs.legacyPackages.${builtins.currentSystem}.docker.out
 ')
 changed=0
+# A Nix profile link under /nix/var/nix/profiles keeps this Docker build from
+# being removed by garbage collection.
 if [ "$(readlink -f "$profile" 2>/dev/null || true)" != "$out" ]; then
   sudo "$(command -v nix-store)" --realise "$out" --add-root "$profile" >/dev/null
   changed=1

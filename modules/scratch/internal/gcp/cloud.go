@@ -19,8 +19,9 @@ import (
 	"github.com/thebromo/nixos-config/scratch/tofu"
 )
 
-// requiredPermissions are checked before anything is created, so a missing
-// role fails fast instead of halfway through an apply.
+// requiredPermissions are the IAM permissions scrat needs on the project.
+// CheckAccess tests them before anything is created, so a missing role stops
+// the run at the start instead of halfway through creating resources.
 var requiredPermissions = []string{
 	"compute.instances.create",
 	"compute.instances.delete",
@@ -40,25 +41,33 @@ var requiredPermissions = []string{
 	"iap.tunnelInstances.accessViaIAP",
 }
 
-// ErrMissingPermissions lists IAM permissions the operator lacks.
+// ErrMissingPermissions means the operator lacks some IAM permissions that
+// scrat needs. The error message lists them.
 var ErrMissingPermissions = errors.New("missing IAM permissions")
 
-// ErrWouldReplace means applying would delete an existing VM.
+// ErrWouldReplace means applying the change would delete or replace the
+// existing VM, and the caller did not allow that.
 var ErrWouldReplace = errors.New("applying would delete or replace the existing VM; rerun with --replace to allow it")
 
-// ErrQuota means the region has too few free vCPUs.
+// ErrQuota means the region does not have enough free vCPUs for the VM.
 var ErrQuota = errors.New("not enough CPU quota")
 
-// Cloud implements lifecycle.Cloud.
+// Cloud is the GCP implementation of lifecycle.Cloud.
 type Cloud struct {
+	// Runner runs the gcloud and tofu commands.
 	Runner run.Runner
+	// Tokens provides the operator's access token.
 	Tokens *Tokens
+	// Gcloud and Tofu are the paths of the gcloud and OpenTofu binaries.
 	Gcloud string
 	Tofu   string
-	HTTP   *http.Client
-	// QuotaProject is billed for API requests; usually the scratch project.
+	// HTTP sends the API requests. If it is nil, a client with a 60 second
+	// timeout is used.
+	HTTP *http.Client
+	// QuotaProject is the project charged for API requests. It is usually
+	// the scratch project.
 	QuotaProject string
-	// Sleep waits between API retries.
+	// Sleep waits between retries of an API request.
 	Sleep func(ctx context.Context, d time.Duration) error
 }
 
@@ -72,7 +81,9 @@ func (c *Cloud) api() api {
 	return api{http: client, tokens: c.Tokens, quotaProject: c.QuotaProject, sleep: c.Sleep}
 }
 
-// CheckAccess implements lifecycle.Cloud.
+// CheckAccess implements lifecycle.Cloud. It reads the gcloud account, checks
+// requiredPermissions and reports whether OS Login is required on the
+// project's VMs.
 func (c *Cloud) CheckAccess(ctx context.Context, project string) (lifecycle.Policy, error) {
 	out, err := c.Runner.Run(ctx, run.Command{Name: c.Gcloud, Args: []string{"config", "get", "account"}, Quiet: true})
 	if err != nil {
@@ -98,8 +109,10 @@ func (c *Cloud) CheckAccess(ctx context.Context, project string) (lifecycle.Poli
 		return policy, fmt.Errorf("reading project metadata: %w", err)
 	}
 	for _, item := range proj.CommonInstanceMetadata.Items {
-		// Instance metadata can turn OS Login off unless the org policy
-		// enforces it; the project value is still respected as intent.
+		// The project setting is only a default. Unless the
+		// organization policy enforces OS Login, a VM's own metadata can
+		// turn it off. scratch still follows the project setting,
+		// because it shows what the project owner wants.
 		if item.Key == "enable-oslogin" && strings.EqualFold(item.Value, "true") {
 			enforced = true
 		}
@@ -108,7 +121,9 @@ func (c *Cloud) CheckAccess(ctx context.Context, project string) (lifecycle.Poli
 	return policy, nil
 }
 
-// OSLoginAccount implements lifecycle.Cloud.
+// OSLoginAccount implements lifecycle.Cloud. It returns the primary POSIX
+// account of the operator's OS Login profile, or the only one if there is
+// just one.
 func (c *Cloud) OSLoginAccount(ctx context.Context, project string) (state.Account, error) {
 	out, err := c.Runner.Run(ctx, run.Command{Name: c.Gcloud, Args: []string{"compute", "os-login", "describe-profile", "--project", project, "--format=json"}, Quiet: true})
 	if err != nil {
@@ -132,7 +147,9 @@ func (c *Cloud) OSLoginAccount(ctx context.Context, project string) (state.Accou
 	return state.Account{}, errors.New("the OS Login profile has no POSIX account yet; it is created on the first SSH login to any OS Login VM")
 }
 
-// PrepareCreate implements lifecycle.Cloud.
+// PrepareCreate implements lifecycle.Cloud. It sets spec.Image to the newest
+// image of the configured image family and checks that the region has enough
+// free vCPUs for the machine type.
 func (c *Cloud) PrepareCreate(ctx context.Context, spec *state.Spec, d lifecycle.Defaults) error {
 	image, err := c.api().imageFromFamily(ctx, d.ImageProject, d.ImageFamily)
 	if err != nil {
@@ -155,6 +172,8 @@ func (c *Cloud) PrepareCreate(ctx context.Context, spec *state.Spec, d lifecycle
 	return nil
 }
 
+// foundationVars are the input variables of the foundation configuration.
+// The foundation is the shared network that all scratch VMs use.
 type foundationVars struct {
 	Project   string            `json:"project"`
 	Network   string            `json:"network"`
@@ -163,25 +182,30 @@ type foundationVars struct {
 	Adopt     adoption          `json:"adopt"`
 }
 
-// adoption lists existing resources the state lacks, to import.
+// findAdoptable lists foundation resources that already exist in GCP and that
+// the OpenTofu configuration should import into its state. This happens when
+// another machine created them.
 type adoption struct {
 	Network  bool     `json:"network"`
 	Firewall bool     `json:"firewall"`
 	Subnets  []string `json:"subnets"`
 }
 
-// Descriptions the foundation configuration sets; an existing network or
-// firewall without them is not scratch's and is never adopted.
+// The foundation configuration sets these descriptions. An existing network
+// or firewall with a different description was not created by scratch, so
+// scratch never imports or changes it.
 const (
 	networkDescription  = "Scratch VMs, owned by the scratch CLI of nixos-config."
 	firewallDescription = "SSH to scratch VMs, only through IAP TCP forwarding."
 )
 
-// ErrForeignNetwork means a network or firewall with scratch's name exists
-// but was not created by scratch.
-var ErrForeignNetwork = errors.New("exists but was not created by scratch")
+// ErrForeignResource means a network or firewall with the name scratch uses
+// exists, but scratch did not create it.
+var ErrForeignResource = errors.New("exists but was not created by scratch")
 
-// LiveSubnets implements lifecycle.Cloud.
+// LiveSubnets implements lifecycle.Cloud. It returns the IP range of each
+// scratch subnetwork in the shared network, keyed by region. It returns an
+// error if the network exists but scratch did not create it.
 func (c *Cloud) LiveSubnets(ctx context.Context, project, network string) (map[string]string, error) {
 	if _, err := c.ownedNetwork(ctx, project, network); err != nil {
 		return nil, err
@@ -200,8 +224,8 @@ func (c *Cloud) LiveSubnets(ctx context.Context, project, network string) (map[s
 	return out, nil
 }
 
-// ownedNetwork reports whether the network exists, failing if it is not
-// scratch's.
+// ownedNetwork reports whether the network exists. It returns an error if
+// the network exists but scratch did not create it.
 func (c *Cloud) ownedNetwork(ctx context.Context, project, network string) (bool, error) {
 	n, err := c.api().network(ctx, project, network)
 	switch {
@@ -210,15 +234,16 @@ func (c *Cloud) ownedNetwork(ctx context.Context, project, network string) (bool
 	case err != nil:
 		return false, fmt.Errorf("reading network %s: %w", network, err)
 	case n.Description != networkDescription:
-		return false, fmt.Errorf("network %s %w (description %q); scratch leaves it alone", network, ErrForeignNetwork, n.Description)
+		return false, fmt.Errorf("network %s %w (description %q); scratch leaves it alone", network, ErrForeignResource, n.Description)
 	}
 	return true, nil
 }
 
-// adoption lists the foundation resources that exist, possibly created by
-// another machine. Import blocks for resources already in the state are
-// no-ops, so the local state need not be consulted.
-func (c *Cloud) adoption(ctx context.Context, f state.Foundation) (adoption, error) {
+// findAdoptable lists the foundation resources that already exist in GCP,
+// whether this machine or another one created them. It does not need to read
+// the local OpenTofu state: importing a resource that is already in the state
+// changes nothing.
+func (c *Cloud) findAdoptable(ctx context.Context, f state.Foundation) (adoption, error) {
 	a := adoption{Subnets: []string{}}
 	var err error
 	if a.Network, err = c.ownedNetwork(ctx, f.Project, f.Network); err != nil {
@@ -231,7 +256,7 @@ func (c *Cloud) adoption(ctx context.Context, f state.Foundation) (adoption, err
 	case err != nil:
 		return a, fmt.Errorf("reading firewall %s: %w", name, err)
 	case fw.Description != firewallDescription:
-		return a, fmt.Errorf("firewall %s %w (description %q); scratch leaves it alone", name, ErrForeignNetwork, fw.Description)
+		return a, fmt.Errorf("firewall %s %w (description %q); scratch leaves it alone", name, ErrForeignResource, fw.Description)
 	default:
 		a.Firewall = true
 	}
@@ -248,15 +273,17 @@ func (c *Cloud) adoption(ctx context.Context, f state.Foundation) (adoption, err
 	return a, nil
 }
 
-// ApplyFoundation implements lifecycle.Cloud. It imports what another
-// machine created and refuses any plan that deletes or replaces something:
-// the network is shared by every VM.
+// ApplyFoundation implements lifecycle.Cloud. It imports the parts of the
+// shared network that another machine created, then applies the
+// configuration. Every VM uses this network, so it refuses any plan that
+// deletes or replaces a resource. It returns the self link (the full API
+// URL) of each subnetwork, keyed by region.
 func (c *Cloud) ApplyFoundation(ctx context.Context, dir string, f state.Foundation) (map[string]string, error) {
 	vars := foundationVars{Project: f.Project, Network: f.Network, Subnets: f.Subnets, TargetTag: lifecycle.TargetTag, Adopt: adoption{Subnets: []string{}}}
 	if err := c.prepare(ctx, dir, tofu.Foundation, "foundation", vars); err != nil {
 		return nil, err
 	}
-	adopt, err := c.adoption(ctx, f)
+	adopt, err := c.findAdoptable(ctx, f)
 	if err != nil {
 		return nil, err
 	}
@@ -284,10 +311,12 @@ func (c *Cloud) ApplyFoundation(ctx context.Context, dir string, f state.Foundat
 	return subnets, nil
 }
 
-// ErrFoundationWouldChange means applying would delete or replace part of
-// the shared network.
+// ErrFoundationWouldChange means applying the foundation configuration would
+// delete or replace part of the shared network.
 var ErrFoundationWouldChange = errors.New("applying would delete or replace part of the shared scratch network; check the plan in the log")
 
+// instanceVars are the input variables of the instance configuration, which
+// creates one VM.
 type instanceVars struct {
 	Project     string            `json:"project"`
 	Zone        string            `json:"zone"`
@@ -303,8 +332,10 @@ type instanceVars struct {
 	SSHKeys     string            `json:"ssh_keys"`
 }
 
-// ApplyInstance implements lifecycle.Cloud.
-func (c *Cloud) ApplyInstance(ctx context.Context, dir string, in lifecycle.InstanceInput, allowReplace bool) (lifecycle.Applied, error) {
+// ApplyInstance implements lifecycle.Cloud. It creates the VM or brings it in
+// line with in. Unless allowReplace is true, it returns ErrWouldReplace
+// instead of applying a plan that deletes or replaces anything.
+func (c *Cloud) ApplyInstance(ctx context.Context, dir string, in lifecycle.InstanceInput, allowReplace bool) (lifecycle.ApplyResult, error) {
 	inst := in.Instance
 	vars := instanceVars{
 		Project: inst.Spec.Project, Zone: inst.Spec.Zone, Name: inst.InstanceName,
@@ -317,24 +348,24 @@ func (c *Cloud) ApplyInstance(ctx context.Context, dir string, in lifecycle.Inst
 		vars.SSHKeys = inst.Account.User + ":" + strings.TrimSpace(in.PublicKey)
 	}
 	if err := c.prepare(ctx, dir, tofu.Instance, "instance", vars); err != nil {
-		return lifecycle.Applied{}, err
+		return lifecycle.ApplyResult{}, err
 	}
 	if _, err := c.tofu(ctx, dir, false, "plan", "-var-file="+varsFile, "-out="+planFile); err != nil {
-		return lifecycle.Applied{}, err
+		return lifecycle.ApplyResult{}, err
 	}
 	if !allowReplace {
 		destructive, err := c.planDeletes(ctx, dir)
 		if err != nil {
-			return lifecycle.Applied{}, err
+			return lifecycle.ApplyResult{}, err
 		}
 		if destructive {
-			return lifecycle.Applied{}, ErrWouldReplace
+			return lifecycle.ApplyResult{}, ErrWouldReplace
 		}
 	}
 	if _, err := c.tofu(ctx, dir, false, "apply", "-auto-approve", planFile); err != nil {
-		return lifecycle.Applied{}, err
+		return lifecycle.ApplyResult{}, err
 	}
-	var applied lifecycle.Applied
+	var applied lifecycle.ApplyResult
 	if err := c.output(ctx, dir, "instance_id", &applied.InstanceID); err != nil {
 		return applied, err
 	}
@@ -344,9 +375,10 @@ func (c *Cloud) ApplyInstance(ctx context.Context, dir string, in lifecycle.Inst
 	return applied, nil
 }
 
-// DestroyInstance implements lifecycle.Cloud.
+// DestroyInstance implements lifecycle.Cloud. It deletes the resources in the
+// OpenTofu state in dir.
 func (c *Cloud) DestroyInstance(ctx context.Context, dir string) error {
-	// The vars file written by the last apply is reused, so destroy needs
+	// Destroy reuses the variables file from the last apply, so it needs
 	// nothing but the directory.
 	if err := c.init(ctx, dir); err != nil {
 		return err
@@ -355,7 +387,8 @@ func (c *Cloud) DestroyInstance(ctx context.Context, dir string) error {
 	return err
 }
 
-// Observe implements lifecycle.Cloud.
+// Observe implements lifecycle.Cloud. A VM or disk that does not exist is
+// not an error. It is reported in the returned Observation.
 func (c *Cloud) Observe(ctx context.Context, inst state.Instance) (lifecycle.Observation, error) {
 	var obs lifecycle.Observation
 	r, err := c.api().instance(ctx, inst.Spec.Project, inst.Spec.Zone, inst.InstanceName)
@@ -386,18 +419,19 @@ func (c *Cloud) HostKeys(ctx context.Context, inst state.Instance) ([]string, er
 	return c.api().hostKeys(ctx, inst.Spec.Project, inst.Spec.Zone, inst.InstanceName)
 }
 
-// ListOwned implements lifecycle.Cloud.
-func (c *Cloud) ListOwned(ctx context.Context, project string) ([]lifecycle.Owned, error) {
-	rs, err := c.api().listOwned(ctx, project, lifecycle.LabelName)
+// ListOwned implements lifecycle.Cloud. It returns the VMs in the project
+// that carry the scratch name label and the managed-by=scratch label.
+func (c *Cloud) ListOwned(ctx context.Context, project string) ([]lifecycle.OwnedVM, error) {
+	rs, err := c.api().listLabeled(ctx, project, lifecycle.LabelName)
 	if err != nil {
 		return nil, err
 	}
-	var out []lifecycle.Owned
+	var out []lifecycle.OwnedVM
 	for _, r := range rs {
 		if r.Labels[lifecycle.LabelManagedBy] != lifecycle.ManagedByValue {
 			continue
 		}
-		out = append(out, lifecycle.Owned{
+		out = append(out, lifecycle.OwnedVM{
 			Name: r.Name, Zone: path.Base(r.Zone), ID: r.ID, Status: r.Status,
 			ScratchName: r.Labels[lifecycle.LabelName], Owner: r.Labels[lifecycle.LabelOwner],
 		})
@@ -405,12 +439,14 @@ func (c *Cloud) ListOwned(ctx context.Context, project string) ([]lifecycle.Owne
 	return out, nil
 }
 
-// Describe implements lifecycle.Cloud. The VM must carry the scratch labels
-// for name and have the matching instance name; anything else is not ours.
-func (c *Cloud) Describe(ctx context.Context, project, name string) (lifecycle.Remote, error) {
-	rs, err := c.api().listOwned(ctx, project, lifecycle.LabelName)
+// Describe implements lifecycle.Cloud. A VM matches only if it carries the
+// scratch labels for name and has the matching instance name. Any other VM
+// was not created by scratch and is ignored. It returns an error if no VM or
+// more than one VM matches.
+func (c *Cloud) Describe(ctx context.Context, project, name string) (lifecycle.RemoteVM, error) {
+	rs, err := c.api().listLabeled(ctx, project, lifecycle.LabelName)
 	if err != nil {
-		return lifecycle.Remote{}, err
+		return lifecycle.RemoteVM{}, err
 	}
 	var found []instanceResource
 	for _, r := range rs {
@@ -421,18 +457,18 @@ func (c *Cloud) Describe(ctx context.Context, project, name string) (lifecycle.R
 	}
 	switch len(found) {
 	case 0:
-		return lifecycle.Remote{}, fmt.Errorf("%w in %s: %s", lifecycle.ErrNoRemote, project, name)
+		return lifecycle.RemoteVM{}, fmt.Errorf("%w in %s: %s", lifecycle.ErrVMNotFound, project, name)
 	case 1:
 	default:
 		var zones []string
 		for _, r := range found {
 			zones = append(zones, path.Base(r.Zone))
 		}
-		return lifecycle.Remote{}, fmt.Errorf("%s exists in several zones of %s (%s)", name, project, strings.Join(zones, ", "))
+		return lifecycle.RemoteVM{}, fmt.Errorf("%s exists in several zones of %s (%s)", name, project, strings.Join(zones, ", "))
 	}
 	r := found[0]
-	remote := lifecycle.Remote{
-		Owned: lifecycle.Owned{
+	remote := lifecycle.RemoteVM{
+		OwnedVM: lifecycle.OwnedVM{
 			Name: r.Name, Zone: path.Base(r.Zone), ID: r.ID, Status: r.Status,
 			ScratchName: name, Owner: r.Labels[lifecycle.LabelOwner],
 		},
@@ -449,8 +485,10 @@ func (c *Cloud) Describe(ctx context.Context, project, name string) (lifecycle.R
 	return remote, nil
 }
 
-// readAccessMetadata copies the login settings attach needs.
-func readAccessMetadata(remote *lifecycle.Remote, items []metadataItem) {
+// readAccessMetadata copies the login settings that attach needs from the
+// VM's metadata: whether OS Login is on, and the SSH public keys in the
+// ssh-keys entry.
+func readAccessMetadata(remote *lifecycle.RemoteVM, items []metadataItem) {
 	for _, item := range items {
 		switch item.Key {
 		case "enable-oslogin":
@@ -465,7 +503,8 @@ func readAccessMetadata(remote *lifecycle.Remote, items []metadataItem) {
 	}
 }
 
-// OSLoginKeys implements lifecycle.Cloud.
+// OSLoginKeys implements lifecycle.Cloud. It returns the SSH public keys on
+// the operator's OS Login profile.
 func (c *Cloud) OSLoginKeys(ctx context.Context, project string) ([]string, error) {
 	out, err := c.Runner.Run(ctx, run.Command{Name: c.Gcloud, Args: []string{"compute", "os-login", "describe-profile", "--project", project, "--format=json"}, Quiet: true})
 	if err != nil {
@@ -486,12 +525,14 @@ func (c *Cloud) OSLoginKeys(ctx context.Context, project string) ([]string, erro
 	return keys, nil
 }
 
+// Names of the files scrat writes into an OpenTofu working directory.
 const (
 	varsFile = "scratch.tfvars.json"
 	planFile = "scratch.tfplan"
 )
 
-// prepare writes the embedded configuration and the variables, then inits.
+// prepare copies the embedded OpenTofu configuration in sub into dir, writes
+// the variables and runs tofu init.
 func (c *Cloud) prepare(ctx context.Context, dir string, files fs.FS, sub string, vars any) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("creating %s: %w", dir, err)
@@ -557,6 +598,7 @@ func (c *Cloud) planDeletes(ctx context.Context, dir string) (bool, error) {
 	return false, nil
 }
 
+// output decodes the OpenTofu output called name into v.
 func (c *Cloud) output(ctx context.Context, dir, name string, v any) error {
 	out, err := c.tofu(ctx, dir, true, "output", "-json", name)
 	if err != nil {
@@ -568,6 +610,10 @@ func (c *Cloud) output(ctx context.Context, dir, name string, v any) error {
 	return nil
 }
 
+// tofu runs OpenTofu in dir and returns its standard output. It passes the
+// operator's access token through the environment and clears TF_CLI_ARGS, so
+// flags set in the operator's shell cannot change the run. If quiet is true,
+// standard output is kept out of the log.
 func (c *Cloud) tofu(ctx context.Context, dir string, quiet bool, args ...string) ([]byte, error) {
 	token, err := c.Tokens.Token(ctx)
 	if err != nil {
@@ -586,7 +632,9 @@ func (c *Cloud) tofu(ctx context.Context, dir string, quiet bool, args ...string
 	})
 }
 
-// tofuArgs adds the noninteractive flags each subcommand accepts.
+// tofuArgs inserts the flags that keep OpenTofu from asking questions or
+// printing colors, after the subcommand in args[0]. Only the subcommands that
+// accept -input get it.
 func tofuArgs(args []string) []string {
 	flags := []string{"-no-color"}
 	switch args[0] {

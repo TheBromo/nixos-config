@@ -25,10 +25,10 @@
     neovim-nightly-overlay.url = "github:nix-community/neovim-nightly-overlay";
     ghostty.url = "github:ghostty-org/ghostty";
 
-    # The official Rex flake, for the Linux Home Manager module of the scratch
-    # VMs (the Mac runs the Rex app instead). flake.lock pins the release.
-    # Its package is a prebuilt binary, so nixpkgs only supplies the fetch and
-    # wrapper tooling and can follow ours.
+    # The official Rex flake. It provides the Linux Home Manager module used on
+    # the scratch VMs (the Mac uses the Rex app instead). flake.lock pins the
+    # release. Its package is a prebuilt binary, and nixpkgs only supplies the
+    # tools to download and wrap it, so it can safely use our nixpkgs.
     rex = {
       url = "https://pkgs.superlogical.com/rex/nix/stable.tar.gz";
       inputs.nixpkgs.follows = "nixpkgs";

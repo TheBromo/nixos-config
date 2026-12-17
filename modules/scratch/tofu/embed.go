@@ -1,15 +1,18 @@
-// Package tofu embeds the OpenTofu configurations, so a scratch binary always
-// applies the definitions of its own revision.
+// Package tofu embeds the OpenTofu configurations into the scrat binary, so
+// each build always applies the configurations from its own revision.
 package tofu
 
 import "embed"
 
-// Foundation is the shared scratch network: VPC, subnets and IAP firewall.
+// Foundation is the configuration of the shared network that all scratch
+// VMs use: a VPC network, one subnet per region, and a firewall rule that
+// allows SSH only from Identity-Aware Proxy (IAP).
 //
 //go:embed foundation/*.tf
 var Foundation embed.FS
 
-// Instance is one scratch VM with its auto-deleting boot disk.
+// Instance is the configuration of one scratch VM and its boot disk, which
+// GCP deletes together with the VM.
 //
 //go:embed instance/*.tf
 var Instance embed.FS

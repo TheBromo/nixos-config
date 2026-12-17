@@ -1,11 +1,16 @@
-# Shared network for all scratch VMs of this operator. Owned by the scratch CLI
-# through its own local state (~/.local/state/scratch/_foundation); individual
-# `scrat down` runs never touch it. Every machine has its own state, so a
-# machine that finds the network already created imports it (var.adopt).
+# The network shared by all of this operator's scratch VMs: one VPC, one
+# subnet per region and one firewall rule. The scratch CLI creates it the
+# first time it is needed and records it in its own local state
+# (~/.local/state/scratch/_foundation). `scrat down` removes single VMs and
+# never touches this network.
 #
-# SSH is only reachable through Identity-Aware Proxy TCP forwarding. Each VM
-# gets an ephemeral external IP for outbound package and cache downloads; no
-# inbound port is open to the internet.
+# Each machine keeps its own state. When the network was already created
+# from another machine, this machine imports the existing resources instead
+# of creating them again (see var.adopt).
+#
+# SSH is only reachable through Identity-Aware Proxy (IAP) TCP forwarding.
+# Each VM gets a temporary external IP so it can download packages and cache
+# contents, but no inbound port is open to the internet.
 
 terraform {
   required_version = ">= 1.8"
@@ -17,7 +22,7 @@ terraform {
 }
 
 # Credentials come from GOOGLE_OAUTH_ACCESS_TOKEN, a short-lived token the CLI
-# takes from gcloud for each run. It is never written to the state.
+# gets from gcloud for each run. The token is never written to the state.
 provider "google" {
   project = var.project
 }
@@ -51,6 +56,8 @@ variable "adopt" {
   description = "Existing scratch resources missing from this state (created from another machine) to import. The CLI checks they are scratch's before listing them."
 }
 
+# Each import block below runs only for resources listed in var.adopt. With
+# nothing to adopt, its for_each is empty and the block does nothing.
 import {
   for_each = var.adopt.network ? toset([var.network]) : toset([])
   to       = google_compute_network.scratch

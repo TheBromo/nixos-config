@@ -10,8 +10,11 @@ import (
 	"time"
 )
 
-// Lock takes the exclusive, non-blocking lock for name. The kernel drops it
-// when the process exits, so a crashed operation never leaves it stale.
+// Lock takes the lock for name, so that no other scrat process can work on
+// the same name at the same time. It does not wait: if another process holds
+// the lock, it returns an error that wraps ErrBusy. Call unlock to release
+// the lock. The operating system also releases it when the process exits,
+// so a crashed scrat never leaves a name locked.
 func (s Store) Lock(name string) (unlock func(), err error) {
 	dir := filepath.Join(s.Root, "locks")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -32,9 +35,10 @@ func (s Store) Lock(name string) (unlock func(), err error) {
 	return func() { f.Close() }, nil //nolint:errcheck,gosec // closing releases the lock
 }
 
-// LockWait takes the lock for name, waiting while another process holds it.
-// Used for the shared foundation, which concurrent `up`s of different names
-// both need briefly.
+// LockWait takes the lock for name like Lock, but waits while another
+// process holds it, trying again every poll. It stops when ctx is done.
+// scrat uses it for the shared network, which two `up` runs for different
+// VMs may both need for a short time.
 func (s Store) LockWait(ctx context.Context, name string, poll time.Duration) (unlock func(), err error) {
 	for {
 		unlock, err := s.Lock(name)

@@ -1,14 +1,23 @@
-// Package access owns the operator-side SSH artifacts of each instance: its
-// own ed25519 identity, the host keys pinned from the Compute API, and an
-// SSH alias in ~/.ssh/scratch/<name>.conf that tunnels through IAP.
+// Package access manages the SSH files on the operator's machine that let it
+// reach a scratch VM. The operator is the person running scrat. For each VM
+// there are three things:
 //
-// The identity is either a key file in the state directory or, with a key
-// store (1Password), an item there that ssh uses through the store's agent.
-// Only the public half is then on disk, and other Macs signed in to the same
-// vault can attach to the VM with it.
+//   - An ed25519 SSH key used only for this VM.
+//   - The VM's SSH host keys, read from the GCP Compute API and saved in a
+//     known_hosts file. Pinning them this way means ssh never has to trust a
+//     host key on first use.
+//   - An SSH alias in ~/.ssh/scratch/<name>.conf. It connects through a
+//     tunnel of the Identity-Aware Proxy (IAP), so the VM needs no open SSH
+//     port on the internet.
 //
-// ~/.ssh/config gets one Include line for that directory, added once and
-// otherwise untouched. Everything else is per instance and removed by `down`.
+// The SSH key is either a key file in the VM's state directory or an item in
+// a key store such as 1Password. With a key store, ssh uses the key through
+// the store's SSH agent and only the public key is on disk. Other Macs signed
+// in to the same vault can then attach to the VM with the same key.
+//
+// ~/.ssh/config gets one Include line for the alias directory. It is added
+// once and the rest of the file is left alone. Everything else belongs to one
+// VM, and `scrat down` removes it.
 package access
 
 import (
@@ -26,44 +35,58 @@ import (
 	"github.com/thebromo/nixos-config/scratch/internal/state"
 )
 
-// IncludeLine is added to ~/.ssh/config so OpenSSH (and Rex) know the aliases.
+// IncludeLine is the line added to ~/.ssh/config so that OpenSSH, and Rex
+// through it, can find the scratch aliases.
 const IncludeLine = "Include ~/.ssh/scratch/*.conf"
 
-// Key is an SSH identity in a key store.
+// Key is an SSH key kept in a key store.
 type Key struct {
-	ID        string
+	// ID identifies the item in the key store.
+	ID string
+	// PublicKey is the public key in OpenSSH authorized_keys format.
 	PublicKey string
 }
 
-// KeyStore keeps SSH identities outside the disk (1Password). Vault names
-// where an item lives; Create generates the key inside the store.
+// KeyStore keeps SSH private keys somewhere other than the local disk, such
+// as 1Password. The vault argument names the part of the store that holds
+// an item.
 type KeyStore interface {
+	// Create generates a new key inside the store, so the private key never
+	// touches the local disk.
 	Create(ctx context.Context, vault, title string) (Key, error)
 	// Find returns the scratch keys titled title.
 	Find(ctx context.Context, vault, title string) ([]Key, error)
+	// Delete removes the item with the given ID.
 	Delete(ctx context.Context, vault, id string) error
 }
 
-// ErrNoKeyStore means the instance's key is in a key store this run cannot
-// use, or attach was asked for without one.
+// ErrNoKeyStore means a key store is needed but none is available. Either
+// the VM's key is in a key store this run cannot use, or attach was requested
+// without a key store configured.
 var ErrNoKeyStore = errors.New("no SSH key store configured")
 
-// ErrManagedSSHConfig means ~/.ssh/config is not a regular file we may edit.
+// ErrManagedSSHConfig means ~/.ssh/config is a symbolic link, usually to a
+// file another tool such as Home Manager manages. scrat does not edit it.
 var ErrManagedSSHConfig = errors.New("~/.ssh/config is managed elsewhere (a symlink)")
 
-// Local implements lifecycle.Access for this machine.
+// Local implements lifecycle.Access on the operator's machine.
 type Local struct {
 	Runner run.Runner
 	Store  state.Store
 	// Home is the operator's home directory.
-	Home      string
+	Home string
+	// Gcloud, SSH and SSHKeygen are the paths of the gcloud, ssh and
+	// ssh-keygen binaries.
 	Gcloud    string
 	SSH       string
 	SSHKeygen string
-	// ControlDir holds SSH control sockets; keep it short (sun_path limit).
+	// ControlDir holds the SSH control sockets, which let several commands
+	// share one connection. Keep the path short: Unix socket paths are
+	// limited to about 100 bytes.
 	ControlDir string
-	// Keys, when set, holds new identities in Vault and ssh reaches them
-	// through Agent. Without Vault new identities are key files.
+	// Keys is the key store for new SSH keys. If Keys and Vault are both
+	// set, a new VM gets its key in Vault and ssh reaches it through the
+	// SSH agent socket at Agent. Otherwise a new VM gets a key file.
 	Keys  KeyStore
 	Vault string
 	Agent string
@@ -71,12 +94,14 @@ type Local struct {
 
 var _ lifecycle.Access = (*Local)(nil)
 
-func (l *Local) fragmentPath(name string) string {
+// aliasConfigPath returns the path of the SSH config file for the VM's alias.
+func (l *Local) aliasConfigPath(name string) string {
 	return filepath.Join(l.Home, ".ssh", "scratch", name+".conf")
 }
 
-// EnsureKey implements lifecycle.Access. With a vault configured a new
-// instance gets its key there, otherwise a key file.
+// EnsureKey implements lifecycle.Access. It returns the public key of the
+// VM's SSH key and creates the key first if it does not exist yet. A new key
+// goes into the key store if one is configured, otherwise into a key file.
 func (l *Local) EnsureKey(ctx context.Context, inst *state.Instance) (string, error) {
 	if inst.Artifacts.KeyItem != "" {
 		pub, err := os.ReadFile(inst.Artifacts.IdentityFile)
@@ -95,6 +120,8 @@ func (l *Local) EnsureKey(ctx context.Context, inst *state.Instance) (string, er
 	return l.fileKey(ctx, inst)
 }
 
+// fileKey creates the key file in the VM's state directory if it is missing
+// and returns its public key.
 func (l *Local) fileKey(ctx context.Context, inst *state.Instance) (string, error) {
 	key := filepath.Join(l.Store.Dir(inst.Name), "id_ed25519")
 	if _, err := os.Stat(key); errors.Is(err, os.ErrNotExist) {
@@ -115,8 +142,9 @@ func (l *Local) fileKey(ctx context.Context, inst *state.Instance) (string, erro
 	return strings.TrimSpace(string(pub)), nil
 }
 
-// useStoredKey records key and writes its public half, which IdentityFile
-// names: with IdentitiesOnly, ssh then asks the agent for that key only.
+// useStoredKey records key as the VM's SSH key and writes its public key to
+// disk. The SSH alias names that file as its IdentityFile. Together with
+// IdentitiesOnly, this makes ssh ask the agent for this one key only.
 func (l *Local) useStoredKey(inst *state.Instance, vault string, key Key) error {
 	path := filepath.Join(l.Store.Dir(inst.Name), "id_ed25519.pub")
 	if err := writeFile(path, []byte(strings.TrimSpace(key.PublicKey)+"\n")); err != nil {
@@ -128,8 +156,9 @@ func (l *Local) useStoredKey(inst *state.Instance, vault string, key Key) error 
 	return nil
 }
 
-// AttachKey implements lifecycle.Access: it adopts the stored scratch key
-// for the instance whose public half is one of authorized.
+// AttachKey implements lifecycle.Access. It looks in the key store for the
+// VM's key whose public key is in authorized, the keys the VM accepts, and
+// uses it on this machine. Comments on the keys are ignored when comparing.
 func (l *Local) AttachKey(ctx context.Context, inst *state.Instance, authorized []string) error {
 	if l.Keys == nil || l.Vault == "" {
 		return fmt.Errorf("%w: attaching needs the VM's key in 1Password; set SCRATCH_SSH_VAULT (and put op on PATH)", ErrNoKeyStore)
@@ -152,7 +181,8 @@ func (l *Local) AttachKey(ctx context.Context, inst *state.Instance, authorized 
 		lifecycle.ErrKeyNotShared, len(keys), inst.SSHAlias, l.Vault, inst.InstanceName, inst.Name)
 }
 
-// keyBody is the key type and data without the comment.
+// keyBody returns the key type and key data of a public key, without the
+// comment.
 func keyBody(pub string) string {
 	f := strings.Fields(pub)
 	if len(f) < 2 {
@@ -161,9 +191,11 @@ func keyBody(pub string) string {
 	return f[0] + " " + f[1]
 }
 
-// Authorize implements lifecycle.Access. Metadata keys travel with the
-// instance configuration; only OS Login needs the key on the profile. A
-// replaced key is added before the old one is removed.
+// Authorize implements lifecycle.Access. It only does work for OS Login
+// accounts: it adds the VM's public key to the operator's OS Login profile.
+// For metadata accounts the key is part of the VM's OpenTofu configuration
+// instead. When the key has changed, the new key is added before the old one
+// is removed, so access is never lost in between.
 func (l *Local) Authorize(ctx context.Context, inst *state.Instance, _ string) error {
 	if inst.Account.Mode != state.AccountOSLogin {
 		return nil
@@ -199,6 +231,8 @@ func (l *Local) removeOSLoginKey(ctx context.Context, project, fingerprint strin
 	return nil
 }
 
+// fingerprint returns the SHA256 fingerprint of the public key file pub.
+// OS Login uses fingerprints to identify keys.
 func (l *Local) fingerprint(ctx context.Context, pub string) (string, error) {
 	out, err := l.Runner.Run(ctx, run.Command{Name: l.SSHKeygen, Args: []string{"-l", "-E", "sha256", "-f", pub}, Quiet: true})
 	if err != nil {
@@ -211,7 +245,10 @@ func (l *Local) fingerprint(ctx context.Context, pub string) (string, error) {
 	return fields[1], nil
 }
 
-var fragment = template.Must(template.New("ssh").Parse(`# Owned by ` + "`scrat`" + ` (nixos-config); removed by ` + "`scrat down {{.Name}}`" + `.
+// aliasConfig is the SSH config written for each VM. It accepts only the
+// pinned host keys, offers only the VM's own key and reaches the VM through
+// an IAP tunnel that gcloud opens.
+var aliasConfig = template.Must(template.New("ssh").Parse(`# Owned by ` + "`scrat`" + ` (nixos-config); removed by ` + "`scrat down {{.Name}}`" + `.
 Host {{.Alias}}
   HostName {{.Instance}}
   User {{.User}}
@@ -227,7 +264,9 @@ Host {{.Alias}}
   ProxyCommand /usr/bin/env PATH={{.ProxyPath}} {{.Gcloud}} compute start-iap-tunnel {{.Instance}} 22 --listen-on-stdin --project={{.Project}} --zone={{.Zone}} --quiet
 `))
 
-// Configure implements lifecycle.Access.
+// Configure implements lifecycle.Access. It writes the VM's known_hosts file
+// with hostKeys and its SSH alias, and makes sure ~/.ssh/config includes the
+// alias directory.
 func (l *Local) Configure(_ context.Context, inst *state.Instance, hostKeys []string) error {
 	known := filepath.Join(l.Store.Dir(inst.Name), "known_hosts")
 	var kh strings.Builder
@@ -240,15 +279,15 @@ func (l *Local) Configure(_ context.Context, inst *state.Instance, hostKeys []st
 	inst.Artifacts.KnownHosts = known
 
 	var buf bytes.Buffer
-	if err := fragment.Execute(&buf, map[string]string{
+	if err := aliasConfig.Execute(&buf, map[string]string{
 		"Name": inst.Name, "Alias": inst.SSHAlias, "Instance": inst.InstanceName,
 		"User": inst.Account.User, "Identity": inst.Artifacts.IdentityFile, "KnownHosts": known,
 		"Gcloud": l.Gcloud, "ProxyPath": l.proxyPath(), "Project": inst.Spec.Project, "Zone": inst.Spec.Zone,
-		"Agent": l.agent(*inst),
+		"Agent": l.identityAgent(*inst),
 	}); err != nil {
 		return fmt.Errorf("rendering the SSH alias: %w", err)
 	}
-	path := l.fragmentPath(inst.Name)
+	path := l.aliasConfigPath(inst.Name)
 	if err := writeFile(path, buf.Bytes()); err != nil {
 		return err
 	}
@@ -256,26 +295,31 @@ func (l *Local) Configure(_ context.Context, inst *state.Instance, hostKeys []st
 	return l.ensureInclude()
 }
 
-// agent is the IdentityAgent value: the key store's agent for a stored key,
-// otherwise none, so no agent key is ever offered.
-func (l *Local) agent(inst state.Instance) string {
+// identityAgent returns the IdentityAgent value for the SSH alias. A key in a key
+// store uses the store's agent. A key file uses "none", so ssh never offers
+// keys from any agent.
+func (l *Local) identityAgent(inst state.Instance) string {
 	if inst.Artifacts.KeyItem == "" {
 		return "none"
 	}
 	return `"` + l.Agent + `"`
 }
 
-// systemPath is where gcloud's wrapper finds realpath, dirname and friends.
+// systemPath holds the system tools, such as realpath and dirname, that the
+// gcloud wrapper script needs.
 const systemPath = "/usr/bin:/bin:/usr/sbin:/sbin"
 
-// proxyPath is the PATH the IAP ProxyCommand runs with. The Rex app starts
-// ssh without the login PATH, and gcloud's wrapper fails without one.
+// proxyPath returns the PATH that the IAP ProxyCommand runs with. The Rex
+// app starts ssh without the PATH of a login shell, and the gcloud wrapper
+// fails without one.
 func (l *Local) proxyPath() string {
 	return filepath.Dir(l.Gcloud) + ":" + systemPath
 }
 
-// ensureInclude puts IncludeLine at the top of ~/.ssh/config, where it
-// applies to every host (an Include after a Host line would be scoped to it).
+// ensureInclude adds IncludeLine at the top of ~/.ssh/config unless the file
+// already has it. It must go at the top: an Include after a Host line only
+// applies to that host. The file keeps its permissions. If the file is a
+// symbolic link, it returns ErrManagedSSHConfig and changes nothing.
 func (l *Local) ensureInclude() error {
 	path := filepath.Join(l.Home, ".ssh", "config")
 	info, err := os.Lstat(path)
@@ -285,7 +329,7 @@ func (l *Local) ensureInclude() error {
 	case err != nil:
 		return err
 	case info.Mode()&os.ModeSymlink != 0:
-		return fmt.Errorf("%w; add %q to it there, e.g. programs.ssh.includes", ErrManagedSSHConfig, IncludeLine)
+		return fmt.Errorf("%w; add %q to it there, for example with programs.ssh.includes", ErrManagedSSHConfig, IncludeLine)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -303,11 +347,14 @@ func includeBlock() string {
 	return "# Added by `scratch` (nixos-config): SSH aliases of scratch VMs.\n" + IncludeLine + "\n\n"
 }
 
-// Command builds an ssh invocation of the alias that reads only the owned
-// fragment, so the operator's own config cannot interfere.
+// Command returns an ssh command that runs remote on the VM through its
+// alias, with extra ssh options before the host. It reads only the VM's own
+// SSH config file, so the operator's ~/.ssh/config cannot change how it
+// connects. Commands share one connection, which stays open for two
+// minutes after the last command ends.
 func (l *Local) Command(inst state.Instance, remote string, extra ...string) run.Command {
 	args := []string{
-		"-F", l.fragmentPath(inst.Name),
+		"-F", l.aliasConfigPath(inst.Name),
 		"-o", "BatchMode=yes",
 		"-o", "ConnectTimeout=30",
 		"-o", "ControlMaster=auto",
@@ -319,7 +366,8 @@ func (l *Local) Command(inst state.Instance, remote string, extra ...string) run
 	return run.Command{Name: l.SSH, Args: args}
 }
 
-// Reachable implements lifecycle.Access.
+// Reachable implements lifecycle.Access. It runs true on the VM once over
+// SSH.
 func (l *Local) Reachable(ctx context.Context, inst state.Instance) error {
 	if err := os.MkdirAll(l.ControlDir, 0o700); err != nil {
 		return err
@@ -328,7 +376,10 @@ func (l *Local) Reachable(ctx context.Context, inst state.Instance) error {
 	return err
 }
 
-// Remove implements lifecycle.Access. It is idempotent.
+// Remove implements lifecycle.Access. It removes the VM's SSH files and its
+// key on the OS Login profile. It also deletes the key from the key store,
+// unless this machine only attached to the VM. Running it again after it
+// succeeded changes nothing.
 func (l *Local) Remove(ctx context.Context, inst *state.Instance) error {
 	l.Disconnect(ctx, *inst)
 	if inst.Artifacts.OSLoginKey != "" {
@@ -337,8 +388,8 @@ func (l *Local) Remove(ctx context.Context, inst *state.Instance) error {
 		}
 		inst.Artifacts.OSLoginKey = ""
 	}
-	// An attached Mac only borrows the key; the Mac that created the VM
-	// deletes it with the VM.
+	// An attached Mac only borrows the key. The Mac that created the VM
+	// deletes the key together with the VM.
 	if inst.Artifacts.KeyItem != "" && !inst.Attached {
 		if l.Keys == nil {
 			return fmt.Errorf("%w: cannot delete the key of %s from 1Password vault %s; op is not on PATH", ErrNoKeyStore, inst.Name, inst.Artifacts.KeyVault)
@@ -354,8 +405,9 @@ func (l *Local) Remove(ctx context.Context, inst *state.Instance) error {
 		}
 		*p = ""
 	}
-	// Recorded or not, the fragment path is ours by name.
-	if err := removeFile(l.fragmentPath(inst.Name)); err != nil {
+	// Remove the alias file even if the state did not record it. Its path
+	// is derived from the VM name, so it can only belong to this VM.
+	if err := removeFile(l.aliasConfigPath(inst.Name)); err != nil {
 		return err
 	}
 	if id := inst.Artifacts.IdentityFile; id != "" {
@@ -367,17 +419,19 @@ func (l *Local) Remove(ctx context.Context, inst *state.Instance) error {
 	return nil
 }
 
-// Disconnect ends the shared control connection, so the next command logs in
-// afresh (the server reads the account, including its shell, per connection).
-// Failures are harmless: there may be no connection.
+// Disconnect closes the shared SSH connection, so the next command logs in
+// again. This matters after the account changes, for example its login
+// shell, because the server reads the account once per connection. Errors
+// are ignored, because there may be no open connection.
 func (l *Local) Disconnect(ctx context.Context, inst state.Instance) {
-	if _, err := os.Stat(l.fragmentPath(inst.Name)); err != nil {
+	if _, err := os.Stat(l.aliasConfigPath(inst.Name)); err != nil {
 		return
 	}
 	cmd := l.Command(inst, "true", "-O", "exit")
 	_, _ = l.Runner.Run(ctx, cmd) //nolint:errcheck // no master is fine
 }
 
+// removeFile deletes path. An empty path or a missing file is not an error.
 func removeFile(path string) error {
 	if path == "" {
 		return nil
@@ -389,8 +443,12 @@ func removeFile(path string) error {
 	return nil
 }
 
+// writeFile writes data to path, readable only by the owner.
 func writeFile(path string, data []byte) error { return writeFileMode(path, data, 0o600) }
 
+// writeFileMode writes data to a temporary file and renames it to path, so
+// a reader never sees a half-written file. It creates missing parent
+// directories.
 func writeFileMode(path string, data []byte, mode os.FileMode) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return fmt.Errorf("creating %s: %w", filepath.Dir(path), err)

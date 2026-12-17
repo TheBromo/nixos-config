@@ -1,6 +1,7 @@
 package lifecycle
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strings"
@@ -8,11 +9,11 @@ import (
 	"github.com/thebromo/nixos-config/scratch/internal/state"
 )
 
-// Attach gives this machine SSH and Rex access to a VM created on another
-// one, using the VM's key from the shared key store. It reads the cloud but
-// never changes it: the creating machine still owns the VM, its OpenTofu
-// state and its key. Running it again refreshes the access, for instance
-// after the VM was recreated.
+// Attach gives this machine SSH and Rex access to a VM that another machine
+// created. It uses the VM's SSH key from the shared key store (1Password).
+// Attach reads from GCP but never changes anything there: the machine that
+// created the VM still owns the VM, its OpenTofu state and its key. Running
+// Attach again refreshes the access, for example after the VM was recreated.
 func (s *Service) Attach(ctx context.Context, name, project string) (state.Instance, error) {
 	if err := state.ValidateName(name); err != nil {
 		return state.Instance{}, err
@@ -30,7 +31,7 @@ func (s *Service) Attach(ctx context.Context, name, project string) (state.Insta
 	if exists && !inst.Attached {
 		return inst, fmt.Errorf("%s: %w; `scrat up %s` manages it", name, ErrNotAttached, name)
 	}
-	project = or(project, s.Defaults.Project)
+	project = cmp.Or(project, s.Defaults.Project)
 	r, err := s.Cloud.Describe(ctx, project, name)
 	if err != nil {
 		return inst, err
@@ -51,7 +52,7 @@ func (s *Service) Attach(ctx context.Context, name, project string) (state.Insta
 	inst.Spec = state.Spec{Project: r.Project, Zone: r.Zone, MachineType: r.MachineType}
 	inst.Generation, inst.InstanceID, inst.BootDisk = r.Generation, r.ID, r.BootDisk
 	inst.Account = account
-	s.say("attaching to %s in %s (created by %s)", r.Name, r.Zone, or(r.Owner, "unknown"))
+	s.say("attaching to %s in %s (created by %s)", r.Name, r.Zone, cmp.Or(r.Owner, "unknown"))
 
 	if err := s.Access.AttachKey(ctx, &inst, authorized); err != nil {
 		return inst, err
@@ -68,9 +69,9 @@ func (s *Service) Attach(ctx context.Context, name, project string) (state.Insta
 	return inst, nil
 }
 
-// remoteAccess is the guest account of r and the public keys that may log in
-// to it.
-func (s *Service) remoteAccess(ctx context.Context, r Remote) (state.Account, []string, error) {
+// remoteAccess returns the guest account on r and the public keys that may
+// log in as that account.
+func (s *Service) remoteAccess(ctx context.Context, r RemoteVM) (state.Account, []string, error) {
 	if r.OSLogin {
 		account, err := s.Cloud.OSLoginAccount(ctx, r.Project)
 		if err != nil {
@@ -79,8 +80,8 @@ func (s *Service) remoteAccess(ctx context.Context, r Remote) (state.Account, []
 		keys, err := s.Cloud.OSLoginKeys(ctx, r.Project)
 		return account, keys, err
 	}
-	// scrat writes exactly one "user:key" entry; without it AttachKey finds
-	// no authorized key.
+	// scrat writes exactly one "user:key" entry. If it is missing, keys
+	// stays empty and AttachKey finds no authorized key.
 	var user string
 	var keys []string
 	for _, entry := range r.SSHKeys {
@@ -90,13 +91,17 @@ func (s *Service) remoteAccess(ctx context.Context, r Remote) (state.Account, []
 	return state.Account{Mode: state.AccountMetadata, User: user, Home: "/home/" + user}, keys, nil
 }
 
-// DetachResult says what `detach` found.
+// DetachResult reports what Detach found.
 type DetachResult struct {
+	// Found is false when there was no local record, so there was nothing
+	// to do.
 	Found bool
 }
 
 // Detach removes this machine's access to an attached VM: the Rex host, the
-// SSH alias and the pinned host keys. The VM and its key stay.
+// SSH alias and the pinned host keys, and then the record. The VM and its
+// key stay. Detach of a name without a record succeeds and does nothing.
+
 func (s *Service) Detach(ctx context.Context, name string) (DetachResult, error) {
 	if err := state.ValidateName(name); err != nil {
 		return DetachResult{}, err

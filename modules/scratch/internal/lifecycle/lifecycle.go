@@ -1,6 +1,11 @@
-// Package lifecycle coordinates `scrat up`, `down` and `list`: the order of
-// steps, what is recorded after each one, and how a retry resumes. Every
-// external effect goes through the Cloud and Access interfaces.
+// Package lifecycle implements the scrat commands up, down, attach, detach,
+// list and auth. It decides the order of the steps, saves the instance record
+// after each one, and lets a failed command continue where it stopped when it
+// is run again.
+//
+// The package does no I/O of its own. It reaches GCP, the operator's SSH
+// setup, the guest, Rex and GitHub only through the interfaces it defines,
+// such as Cloud, Access, Guest and Rex, so tests can replace them with fakes.
 package lifecycle
 
 import (
@@ -13,20 +18,24 @@ import (
 	"github.com/thebromo/nixos-config/scratch/internal/state"
 )
 
-// Naming of the cloud and local artifacts derived from an instance name.
+// Names of the cloud resources and local entries that belong to an instance.
 const (
-	// InstancePrefix keeps scratch VMs apart from other VMs in the project.
+	// InstancePrefix starts the GCP name of every scratch VM, so the VM
+	// "nixscratch-NAME" stands apart from other VMs in the project.
 	InstancePrefix = "nixscratch-"
-	// AliasPrefix is the SSH alias and Rex label prefix.
+	// AliasPrefix starts the SSH alias and the Rex host label, "scratch-NAME".
 	AliasPrefix = "scratch-"
-	// NetworkName is the shared foundation VPC.
+	// NetworkName is the VPC network that all scratch VMs share.
 	NetworkName = "nixscratch"
-	// TargetTag is the network tag the IAP firewall applies to.
+	// TargetTag is the network tag on every scratch VM. The firewall rule
+	// that admits SSH from Identity-Aware Proxy (IAP) applies only to VMs
+	// with this tag.
 	TargetTag = "nixscratch"
 )
 
-// Labels set on every VM and boot disk. Keys are the contract with
-// `scrat list` and with anyone auditing the project.
+// Label keys and the managed-by value set on every VM and boot disk.
+// `scrat list` finds scratch VMs by these labels, and they tell anyone
+// reviewing the project which VMs scratch created and for whom.
 const (
 	LabelManagedBy  = "managed-by"
 	LabelName       = "scratch-name"
@@ -35,28 +44,34 @@ const (
 	ManagedByValue  = "scratch"
 )
 
-// Defaults for a new instance; flags override them.
+// Defaults holds the settings for a new instance. Command-line flags
+// override them.
 type Defaults struct {
 	Project     string
 	Zone        string
 	MachineType string
 	DiskSizeGB  int
 	DiskType    string
-	// ImageProject/ImageFamily resolve to a specific image at creation.
+	// ImageProject and ImageFamily name an image family. It is resolved
+	// to one specific image when the VM is created.
 	ImageProject string
 	ImageFamily  string
-	// User is the account name when OS Login is not enforced.
+	// User is the guest account name when OS Login is not enforced.
 	User string
 }
 
-// Policy is what preflight learned about the project and the operator.
+// Policy is what the preflight checks learned about the project and the
+// operator, the person running scrat.
 type Policy struct {
-	// Operator is the gcloud account, used for the owner label.
-	Operator        string
+	// Operator is the operator's gcloud account. It becomes the
+	// scratch-owner label.
+	Operator string
+	// OSLoginEnforced reports whether the project requires OS Login, which
+	// ties SSH logins to the operator's Google account.
 	OSLoginEnforced bool
 }
 
-// Observation is the live cloud view of a recorded instance.
+// Observation is the current state in GCP of a recorded instance.
 type Observation struct {
 	Exists     bool
 	ID         string
@@ -66,66 +81,77 @@ type Observation struct {
 	DiskExists bool
 }
 
-// Owned is a VM carrying the scratch labels, whether or not it is recorded.
-type Owned struct {
+// OwnedVM is a VM that carries the scratch labels, whether or not this
+// machine has a record for it.
+type OwnedVM struct {
 	Name, Zone, ID, Status, ScratchName, Owner string
 }
 
-// Remote is a scratch VM as the cloud describes it, for attaching to one
-// created elsewhere.
-type Remote struct {
-	Owned
+// RemoteVM describes a scratch VM as GCP reports it. Attach uses it to reach
+// a VM that another machine created.
+type RemoteVM struct {
+	OwnedVM
 	Project     string
 	MachineType string
 	Generation  string
 	BootDisk    string
-	// OSLogin is the VM's enable-oslogin metadata.
+	// OSLogin reports whether the VM's enable-oslogin metadata is on.
 	OSLogin bool
-	// SSHKeys are the VM's ssh-keys metadata entries, "user:key".
+	// SSHKeys are the VM's ssh-keys metadata entries, each "user:key".
 	SSHKeys []string
 }
 
-// Applied is the result of applying the instance configuration.
-type Applied struct {
+// ApplyResult identifies the VM and boot disk that applying the instance
+// configuration produced.
+type ApplyResult struct {
 	InstanceID string
 	BootDisk   string
 }
 
-// Cloud is the provider-facing side.
+// Cloud is everything the lifecycle needs from GCP. The Apply and Destroy
+// methods run OpenTofu with the configuration and state kept in dir.
 type Cloud interface {
-	// CheckAccess validates credentials, permissions and org policy.
+	// CheckAccess checks the credentials, the IAM permissions and the
+	// organization policy for project.
 	CheckAccess(ctx context.Context, project string) (Policy, error)
-	// OSLoginAccount resolves the operator's OS Login POSIX account.
+	// OSLoginAccount returns the operator's OS Login POSIX account, the
+	// Linux user that OS Login creates on the guest.
 	OSLoginAccount(ctx context.Context, project string) (state.Account, error)
-	// PrepareCreate resolves the image and checks quota for a new VM.
+	// PrepareCreate resolves the image and checks the CPU quota for a new
+	// VM, before anything is created.
 	PrepareCreate(ctx context.Context, spec *state.Spec, d Defaults) error
-	// LiveSubnets returns the region => CIDR of the shared network's
-	// subnetworks as they exist, created from any machine.
+	// LiveSubnets returns the subnets of the shared network that exist in
+	// GCP, whichever machine created them, as a map from region to IP range
+	// (CIDR).
 	LiveSubnets(ctx context.Context, project, network string) (map[string]string, error)
-	// ApplyFoundation creates or updates the shared network, adopting parts
-	// another machine created, and returns the subnetwork self link per
-	// region.
+	// ApplyFoundation creates or updates the shared network. It takes over
+	// the parts another machine already created instead of creating them
+	// again. It returns the self link, the full resource URL, of the subnet
+	// in each region.
 	ApplyFoundation(ctx context.Context, dir string, f state.Foundation) (map[string]string, error)
-	// ApplyInstance creates or reconciles the VM. It refuses to delete or
-	// replace an existing VM unless allowReplace is set.
-	ApplyInstance(ctx context.Context, dir string, in InstanceInput, allowReplace bool) (Applied, error)
-	// Observe reads the live state of a recorded VM and its disk.
+	// ApplyInstance creates the VM, or updates an existing one to match in.
+	// It refuses to delete or replace an existing VM unless allowReplace is
+	// true.
+	ApplyInstance(ctx context.Context, dir string, in InstanceInput, allowReplace bool) (ApplyResult, error)
+	// Observe reads the current state of a recorded VM and its boot disk.
 	Observe(ctx context.Context, inst state.Instance) (Observation, error)
-	// HostKeys returns the SSH host keys the guest agent published, or none
-	// yet.
+	// HostKeys returns the SSH host keys that the guest agent on the VM
+	// published. Until the agent has published them, it returns no keys or
+	// an error.
 	HostKeys(ctx context.Context, inst state.Instance) ([]string, error)
-	// DestroyInstance destroys exactly what the instance state owns.
+	// DestroyInstance deletes exactly the resources in the OpenTofu state in
+	// dir. It never looks resources up by name.
 	DestroyInstance(ctx context.Context, dir string) error
 	// ListOwned lists VMs carrying the scratch labels.
-	ListOwned(ctx context.Context, project string) ([]Owned, error)
+	ListOwned(ctx context.Context, project string) ([]OwnedVM, error)
 	// Describe finds the scratch VM named name (by its labels and instance
 	// name) in any zone of project.
-	Describe(ctx context.Context, project, name string) (Remote, error)
+	Describe(ctx context.Context, project, name string) (RemoteVM, error)
 	// OSLoginKeys lists the public keys on the operator's OS Login profile.
 	OSLoginKeys(ctx context.Context, project string) ([]string, error)
 }
 
-// InstanceInput is everything the instance configuration needs.
+// InstanceInput is everything ApplyInstance needs to configure the VM.
 type InstanceInput struct {
 	Instance   state.Instance
 	Subnetwork string
@@ -133,32 +159,40 @@ type InstanceInput struct {
 	Labels     map[string]string
 }
 
-// Access is the operator-side SSH setup.
+// Access manages SSH access from the operator's machine to a VM: the VM's
+// own SSH key, the pinned host keys and the SSH alias.
 type Access interface {
-	// EnsureKey creates the instance's own SSH identity if missing and
-	// returns its public key.
+	// EnsureKey creates the instance's own SSH key if it does not exist yet
+	// and returns its public key.
 	EnsureKey(ctx context.Context, inst *state.Instance) (string, error)
-	// Authorize grants the key access (OS Login profile), if needed.
+	// Authorize adds the key to the operator's OS Login profile when the
+	// instance uses OS Login. Otherwise the key reaches the VM through its
+	// metadata and Authorize has nothing to do.
 	Authorize(ctx context.Context, inst *state.Instance, publicKey string) error
-	// Configure pins the host keys and writes the owned SSH alias.
+	// Configure pins hostKeys, so SSH accepts only those keys from the VM,
+	// and writes the instance's SSH alias.
 	Configure(ctx context.Context, inst *state.Instance, hostKeys []string) error
-	// Reachable runs a trivial command over SSH once.
+	// Reachable runs a trivial command over SSH once and returns its error.
 	Reachable(ctx context.Context, inst state.Instance) error
-	// AttachKey adopts the shared identity whose public key is one of
-	// authorized, for a VM created on another machine.
+	// AttachKey finds the VM's key in the shared key store (1Password) whose
+	// public key is one of authorized, and uses it on this machine. Attach
+	// calls it for a VM that another machine created.
 	AttachKey(ctx context.Context, inst *state.Instance, authorized []string) error
-	// Remove deletes every local and OS Login artifact of the instance,
-	// and its key-store identity unless the instance is attached.
+	// Remove deletes the instance's local SSH files and its key on the OS
+	// Login profile. It also deletes the key from the key store, unless the
+	// instance is attached: the machine that created the VM owns that key.
 	Remove(ctx context.Context, inst *state.Instance) error
 }
 
-// Clock is the time source.
+// Clock tells the time and waits. Tests use a fake clock so that waiting
+// takes no real time.
 type Clock interface {
 	Now() time.Time
 	Sleep(ctx context.Context, d time.Duration) error
 }
 
-// Service runs the lifecycle operations.
+// Service runs the lifecycle operations. Its fields are the dependencies and
+// settings that the scrat command fills in. Tests fill them with fakes.
 type Service struct {
 	Store   state.Store
 	Cloud   Cloud
@@ -167,35 +201,46 @@ type Service struct {
 	Guest   Guest
 	Rex     Rex
 	Probe   ProbeReader
-	// Workspace and GitHubToken set up GitHub access and checkouts after
-	// the bootstrap. GitHubToken may be nil: then no token is handed over.
+	// Workspace and GitHubToken set up GitHub access and the repository
+	// checkouts after the bootstrap. GitHubToken may be nil. Then no token
+	// is handed to the guest.
 	Workspace   Workspace
 	GitHubToken TokenSource
 	Clock       Clock
-	Out         io.Writer
-	Defaults    Defaults
-	// NewGeneration returns a fresh random generation label.
+	// Out receives the progress messages.
+	Out      io.Writer
+	Defaults Defaults
+	// NewGeneration returns a new random string. It becomes the generation
+	// label of each new VM, so a recreated VM can be told apart from the
+	// one before it, and the value the Rex check writes on the guest.
 	NewGeneration func() string
-	// Timeouts.
+	// HostKeyTimeout limits the wait for the guest agent to publish the SSH
+	// host keys.
 	HostKeyTimeout time.Duration
-	SSHTimeout     time.Duration
-	PollInterval   time.Duration
+	// SSHTimeout limits the wait for SSH to work and for the Rex check to
+	// pass.
+	SSHTimeout time.Duration
+	// PollInterval is the pause between two checks while waiting.
+	PollInterval time.Duration
 }
 
-// Errors callers branch on.
+// Errors that callers can check for with errors.Is.
 var (
-	ErrTeardownPending = errors.New("a previous `scrat down` did not finish its local cleanup")
-	ErrSpecConflict    = errors.New("the instance already exists with different settings")
-	ErrStillExists     = errors.New("cloud resources still exist after destroy")
-	ErrLocalCleanup    = errors.New("the VM is deleted, but local cleanup failed")
-	ErrNoState         = errors.New("no local OpenTofu state for this instance")
-	ErrNotReady        = errors.New("not ready")
-	ErrAttached        = errors.New("attached here; it was created on another machine")
-	ErrNotAttached     = errors.New("created on this machine, not attached")
-	ErrNoRemote        = errors.New("no scratch VM with this name")
-	ErrKeyNotShared    = errors.New("the VM's SSH key is not in the key store")
+	ErrCleanupPending = errors.New("a previous `scrat down` did not finish its local cleanup")
+	ErrSpecConflict   = errors.New("the instance already exists with different settings")
+	ErrStillExists    = errors.New("cloud resources still exist after destroy")
+	ErrLocalCleanup   = errors.New("the VM is deleted, but local cleanup failed")
+	ErrNoState        = errors.New("no local OpenTofu state for this instance")
+	ErrNotReady       = errors.New("not ready")
+	ErrAttached       = errors.New("attached here; it was created on another machine")
+	ErrNotAttached    = errors.New("created on this machine, not attached")
+	ErrVMNotFound     = errors.New("no scratch VM with this name")
+	ErrKeyNotShared   = errors.New("the VM's SSH key is not in the key store")
 )
 
+// phaseRank orders the phases that `up` moves through. The phases of `down`
+// rank below all of them, so an instance that `down` left behind counts as
+// having reached none of them.
 var phaseRank = map[state.Phase]int{
 	state.PhaseProvisioning:   0,
 	state.PhaseProvisioned:    1,
@@ -206,27 +251,32 @@ var phaseRank = map[state.Phase]int{
 	state.PhaseCleanupPending: -2,
 }
 
-// reached reports whether inst is at or past phase on the `up` path.
+// reached reports whether inst is at phase or past it on the way to ready.
 func reached(inst state.Instance, phase state.Phase) bool {
 	return phaseRank[inst.Phase] >= phaseRank[phase]
 }
 
+// say prints one progress line to Out.
 func (s *Service) say(format string, args ...any) {
 	fmt.Fprintf(s.Out, "==> "+format+"\n", args...) //nolint:errcheck // progress output
 }
 
+// advance moves inst to phase, adds a history entry with note, clears the
+// last error and saves the record.
 func (s *Service) advance(inst *state.Instance, phase state.Phase, note string) error {
 	inst.Advance(s.Clock.Now(), phase, note)
 	inst.LastError = ""
 	return s.Store.Save(*inst)
 }
 
+// save stores inst with the current time as its update time.
 func (s *Service) save(inst *state.Instance) error {
 	inst.UpdatedAt = s.Clock.Now()
 	return s.Store.Save(*inst)
 }
 
-// fail records err on the instance so `list` and the next run can show it.
+// fail stores err as the instance's last error, so `scrat list` and the next
+// run can show it, and returns err.
 func (s *Service) fail(inst *state.Instance, err error) error {
 	inst.LastError = err.Error()
 	if saveErr := s.save(inst); saveErr != nil {
@@ -235,4 +285,6 @@ func (s *Service) fail(inst *state.Instance, err error) error {
 	return err
 }
 
+// tofuDir is the directory that holds the OpenTofu configuration and state
+// of the named instance.
 func (s *Service) tofuDir(name string) string { return s.Store.Dir(name) + "/tofu" }

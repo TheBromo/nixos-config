@@ -9,20 +9,28 @@ import (
 	"github.com/thebromo/nixos-config/scratch/internal/state"
 )
 
-// DownResult says what `down` found.
+// DownResult reports what Down found.
 type DownResult struct {
-	// Found is false when there was no local record: nothing to do.
+	// Found is false when there was no local record, so there was nothing
+	// to do.
 	Found bool
 }
 
-// Down destroys the VM and its disk, then removes the local artifacts and
-// finally the record. Each stage is recorded, so a failure at any point is
-// retried by running Down again:
+// Down deletes the VM and its boot disk, then removes the local access (the
+// Rex host, the SSH alias and the SSH key) and finally the record. The
+// record notes each finished stage, so if a stage fails, running Down again
+// continues where it stopped:
 //
-//   - destroy fails: the record, SSH access and OpenTofu state stay as they
-//     were (phase destroying); `up` or `down` can continue from there.
-//   - local cleanup fails after the VM is gone: the record stays as a
-//     cleanup-pending tombstone and the next Down only retries the cleanup.
+//   - If deleting the VM fails, the record, the SSH access and the OpenTofu
+//     state are kept, and the phase is destroying. Both `up` and `down` can
+//     continue from there.
+//   - If the local cleanup fails after the VM is gone, the record is kept in
+//     the cleanup-pending phase only to remember what is left to remove. The
+//     next Down only retries the cleanup, and `up` refuses to run until then.
+//
+// Down of a name without a record succeeds and does nothing. Down refuses an
+// attached instance, because only the machine that created the VM may
+// delete it.
 func (s *Service) Down(ctx context.Context, name string) (DownResult, error) {
 	if err := state.ValidateName(name); err != nil {
 		return DownResult{}, err
@@ -58,6 +66,8 @@ func (s *Service) Down(ctx context.Context, name string) (DownResult, error) {
 	return DownResult{Found: true}, nil
 }
 
+// destroy deletes the VM and its boot disk through the instance's OpenTofu
+// state, then confirms through the API that both are gone.
 func (s *Service) destroy(ctx context.Context, inst *state.Instance) error {
 	if err := s.advance(inst, state.PhaseDestroying, "down"); err != nil {
 		return err
@@ -70,12 +80,12 @@ func (s *Service) destroy(ctx context.Context, inst *state.Instance) error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	} else if inst.InstanceID != "" {
-		// A recorded VM without state cannot be destroyed by ownership; do
-		// not guess by name.
+		// Without the state there is no safe way to know which VM is ours.
+		// Deleting by name could hit somebody else's VM, so stop instead.
 		return fmt.Errorf("%w, but instance %s (%s) was recorded; delete it by hand after checking it", ErrNoState, inst.InstanceName, inst.InstanceID)
 	}
-	// An apply that never recorded an ID may still have created the VM, so
-	// the observation below runs in every case.
+	// An apply may have created the VM even if its ID was never recorded,
+	// so the check below runs in every case.
 	obs, err := s.Cloud.Observe(ctx, *inst)
 	if err != nil {
 		return fmt.Errorf("confirming deletion: %w", err)
@@ -92,8 +102,12 @@ func (s *Service) destroy(ctx context.Context, inst *state.Instance) error {
 	return s.advance(inst, state.PhaseCleanupPending, "VM and boot disk deleted")
 }
 
+// cleanupLocal removes this machine's access to the VM: the Rex host, then
+// everything Access.Remove deletes.
 func (s *Service) cleanupLocal(ctx context.Context, inst *state.Instance) error {
-	// Rex first: it reaches the host through the SSH alias removed below.
+	// Remove the Rex host first. Rex reaches it through the SSH alias,
+	// which is removed below.
+
 	if err := s.unregister(ctx, inst); err != nil {
 		return fmt.Errorf("removing the Rex host: %w", err)
 	}

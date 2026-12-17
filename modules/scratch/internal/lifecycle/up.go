@@ -1,6 +1,7 @@
 package lifecycle
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -11,20 +12,29 @@ import (
 	"github.com/thebromo/nixos-config/scratch/internal/state"
 )
 
-// UpOptions are the per-run choices of `scrat up`.
+// UpOptions holds the choices for one run of `scrat up`.
 type UpOptions struct {
-	// Spec fields that are set override the defaults for a new instance and
-	// must match an existing one.
+	// Spec holds the settings given on the command line. Each field that
+	// is set overrides the default for a new instance and must match the
+	// setting of an existing one.
 	Spec state.Spec
 	// Replace allows OpenTofu to delete and recreate an existing VM.
 	Replace bool
-	// Local deploys the working tree including uncommitted changes.
+	// Local deploys the working tree, including uncommitted changes,
+	// instead of the last commit.
 	Local bool
-	// Update redeploys the current source to a bootstrapped VM.
+	// Update deploys the current source to a VM that is already
+	// bootstrapped.
 	Update bool
 }
 
-// Up creates the instance or resumes it from its recorded phase.
+// Up creates the named instance, or continues from the phase its record
+// shows. The steps are: preflight checks, the VM itself, SSH access, the
+// bootstrap on the guest, the workspace and the Rex host. Each step is
+// saved when it finishes, so after a failure the next Up continues with
+// the step that failed. On a ready instance, Up does not bootstrap the
+// guest again unless UpOptions.Update is set. It still checks the VM and
+// the Rex host and repairs what has changed.
 func (s *Service) Up(ctx context.Context, name string, opts UpOptions) (state.Instance, error) {
 	if err := state.ValidateName(name); err != nil {
 		return state.Instance{}, err
@@ -51,16 +61,16 @@ func (s *Service) Up(ctx context.Context, name string, opts UpOptions) (state.In
 	if err := s.workspace(ctx, &inst); err != nil {
 		return inst, s.fail(&inst, err)
 	}
-	// Every run reconciles the registration, which repairs a host removed
-	// or edited in Rex without touching the guest.
+	// Every run checks the Rex host. This repairs a host that was removed
+	// or edited in Rex, without touching the guest.
 	if err := s.register(ctx, &inst); err != nil {
 		return inst, s.fail(&inst, err)
 	}
 	return inst, nil
 }
 
-// prepare loads or creates the record and runs the preflight. Nothing in the
-// cloud is created before it succeeds.
+// prepare loads the record, or creates it for a new instance, and runs the
+// preflight checks. Nothing in the cloud is created before they pass.
 func (s *Service) prepare(ctx context.Context, name string, opts UpOptions) (state.Instance, Policy, error) {
 	inst, exists, err := s.Store.Load(name)
 	if err != nil {
@@ -70,7 +80,7 @@ func (s *Service) prepare(ctx context.Context, name string, opts UpOptions) (sta
 		return inst, Policy{}, fmt.Errorf("%s is %w; `scrat attach %s` refreshes the access, the creating machine runs `up`", name, ErrAttached, name)
 	}
 	if exists && inst.Phase == state.PhaseCleanupPending {
-		return inst, Policy{}, fmt.Errorf("%w; run `scrat down %s` first", ErrTeardownPending, name)
+		return inst, Policy{}, fmt.Errorf("%w; run `scrat down %s` first", ErrCleanupPending, name)
 	}
 	if exists {
 		if err := checkSpec(inst.Spec, opts.Spec); err != nil {
@@ -93,17 +103,16 @@ func (s *Service) prepare(ctx context.Context, name string, opts UpOptions) (sta
 	return inst, policy, nil
 }
 
+// newInstance returns the record of a new instance. Settings in override
+// take the place of the defaults.
 func (s *Service) newInstance(name string, override state.Spec) state.Instance {
 	d := s.Defaults
 	spec := state.Spec{
-		Project:     or(override.Project, d.Project),
-		Zone:        or(override.Zone, d.Zone),
-		MachineType: or(override.MachineType, d.MachineType),
-		DiskType:    or(override.DiskType, d.DiskType),
-		DiskSizeGB:  override.DiskSizeGB,
-	}
-	if spec.DiskSizeGB == 0 {
-		spec.DiskSizeGB = d.DiskSizeGB
+		Project:     cmp.Or(override.Project, d.Project),
+		Zone:        cmp.Or(override.Zone, d.Zone),
+		MachineType: cmp.Or(override.MachineType, d.MachineType),
+		DiskType:    cmp.Or(override.DiskType, d.DiskType),
+		DiskSizeGB:  cmp.Or(override.DiskSizeGB, d.DiskSizeGB),
 	}
 	now := s.Clock.Now()
 	return state.Instance{
@@ -117,15 +126,8 @@ func (s *Service) newInstance(name string, override state.Spec) state.Instance {
 	}
 }
 
-func or(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
-}
-
-// checkSpec rejects explicit settings that differ from the existing VM, so a
-// typo never turns into a replacement.
+// checkSpec rejects settings given on the command line that differ from
+// those of the existing VM. A typo in a flag therefore never replaces a VM.
 func checkSpec(have, want state.Spec) error {
 	var diffs []string
 	check := func(field, h, w string) {
@@ -146,6 +148,8 @@ func checkSpec(have, want state.Spec) error {
 	return nil
 }
 
+// prepareNew chooses the guest account, resolves the image, checks the quota
+// and saves the first record of a new instance.
 func (s *Service) prepareNew(ctx context.Context, inst *state.Instance, policy Policy) error {
 	if policy.OSLoginEnforced {
 		account, err := s.Cloud.OSLoginAccount(ctx, inst.Spec.Project)
@@ -160,15 +164,17 @@ func (s *Service) prepareNew(ctx context.Context, inst *state.Instance, policy P
 	if err := s.Cloud.PrepareCreate(ctx, &inst.Spec, s.Defaults); err != nil {
 		return err
 	}
-	// The record exists from here on, so an interrupted create is resumed
-	// (and `down` can clean it up) instead of being forgotten.
+	// The record is saved before anything is created. If the create is
+	// interrupted, the next `up` continues it, or `down` cleans it up.
 	return s.advance(inst, state.PhaseProvisioning, "record created")
 }
 
-// provision applies the foundation and the VM and records its identity.
+// provision makes sure the shared network and the VM exist and match the
+// record, then records the VM's ID and boot disk. A VM that was deleted
+// outside scratch is created again.
 func (s *Service) provision(ctx context.Context, inst *state.Instance, policy Policy, replace bool) error {
 	if inst.Phase == state.PhaseDestroying {
-		s.say("a previous `scrat down %s` did not finish; reconciling the VM instead", inst.Name)
+		s.say("a previous `scrat down %s` did not finish; bringing the VM back up instead", inst.Name)
 	}
 	subnet, err := s.ensureFoundation(ctx, inst.Spec)
 	if err != nil {
@@ -215,8 +221,8 @@ func (s *Service) provision(ctx context.Context, inst *state.Instance, policy Po
 	return s.advanceTo(inst, state.PhaseProvisioned, "instance "+applied.InstanceID)
 }
 
-// advanceTo moves forward to phase unless the instance is already there or
-// further along.
+// advanceTo moves inst forward to phase. If inst is already at phase or
+// past it, advanceTo only saves the record.
 func (s *Service) advanceTo(inst *state.Instance, phase state.Phase, note string) error {
 	if reached(*inst, phase) {
 		return s.save(inst)
@@ -224,7 +230,8 @@ func (s *Service) advanceTo(inst *state.Instance, phase state.Phase, note string
 	return s.advance(inst, phase, note)
 }
 
-// resetForNewVM forgets everything that belonged to a VM that is gone.
+// resetForNewVM forgets everything that belonged to a VM that no longer
+// exists, so the new VM is bootstrapped from the start.
 func (s *Service) resetForNewVM(inst *state.Instance) {
 	inst.InstanceID = ""
 	inst.Bootstrap = nil
@@ -232,7 +239,8 @@ func (s *Service) resetForNewVM(inst *state.Instance) {
 	inst.Advance(s.Clock.Now(), state.PhaseProvisioning, "previous VM gone")
 }
 
-// connect pins the host keys, writes the SSH alias and waits for SSH.
+// connect pins the VM's SSH host keys, writes the SSH alias and waits until
+// SSH through IAP works.
 func (s *Service) connect(ctx context.Context, inst *state.Instance) error {
 	keys, err := s.waitHostKeys(ctx, *inst)
 	if err != nil {
@@ -254,13 +262,17 @@ func (s *Service) connect(ctx context.Context, inst *state.Instance) error {
 	return s.advanceTo(inst, state.PhaseReachable, "ssh ok")
 }
 
+// waitHostKeys waits until the guest agent has published the VM's SSH host
+// keys and returns them. They are read from the Compute API, not from the
+// first SSH connection, so they can be trusted.
 func (s *Service) waitHostKeys(ctx context.Context, inst state.Instance) ([]string, error) {
 	var keys []string
 	err := s.poll(ctx, s.HostKeyTimeout, func() (bool, error) {
 		var err error
 		keys, err = s.Cloud.HostKeys(ctx, inst)
 		if err != nil {
-			// Guest attributes are 404 until the agent first writes them.
+			// The API answers "not found" until the agent first
+			// publishes the keys, so keep waiting.
 			return false, nil //nolint:nilerr // retried until the timeout
 		}
 		return len(keys) > 0, nil
@@ -271,7 +283,8 @@ func (s *Service) waitHostKeys(ctx context.Context, inst state.Instance) ([]stri
 	return keys, nil
 }
 
-// poll calls check until it reports done or the timeout passes.
+// poll calls check every PollInterval until check reports done, returns an
+// error, or the timeout passes.
 func (s *Service) poll(ctx context.Context, timeout time.Duration, check func() (bool, error)) error {
 	deadline := s.Clock.Now().Add(timeout)
 	for {
@@ -293,8 +306,9 @@ func (s *Service) poll(ctx context.Context, timeout time.Duration, check func() 
 
 var labelInvalid = regexp.MustCompile(`[^a-z0-9_-]+`)
 
-// labelValue turns an arbitrary string (an e-mail address) into a valid
-// label value.
+// labelValue turns any string, such as an email address, into a valid GCP
+// label value: lowercase letters, digits, "_" and "-", at most 63
+// characters.
 func labelValue(s string) string {
 	v := strings.Trim(labelInvalid.ReplaceAllString(strings.ToLower(s), "_"), "_")
 	if len(v) > 63 {
@@ -303,6 +317,7 @@ func labelValue(s string) string {
 	return v
 }
 
+// labels returns the scratch labels for the VM and its boot disk.
 func (s *Service) labels(inst state.Instance, policy Policy) map[string]string {
 	return map[string]string{
 		LabelManagedBy:  ManagedByValue,

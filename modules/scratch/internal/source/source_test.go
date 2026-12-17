@@ -16,6 +16,9 @@ import (
 	"github.com/thebromo/nixos-config/scratch/internal/run"
 )
 
+// gitRepo creates a git repository with one commit that looks like a
+// nixos-config checkout, including a file in secrets/. It returns the
+// repository path and the path of the git binary.
 func gitRepo(t *testing.T) (string, string) {
 	t.Helper()
 	gitBin, err := exec.LookPath("git")
@@ -52,6 +55,8 @@ func gitRepo(t *testing.T) (string, string) {
 	return repo, gitBin
 }
 
+// names returns the sorted names of the files and symlinks in a .tar.gz
+// archive.
 func names(t *testing.T, archive string) []string {
 	t.Helper()
 	f, err := os.Open(archive)

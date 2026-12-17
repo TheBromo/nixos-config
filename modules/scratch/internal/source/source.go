@@ -1,9 +1,14 @@
-// Package source captures the repository snapshot a scratch VM is built
-// from: by default `git archive` of HEAD, so the guest gets exactly a commit
-// and its flake.lock; with --local a bounded snapshot of the working tree.
+// Package source packs the copy of this repository that a scratch VM is
+// built from into a .tar.gz archive, called the snapshot.
 //
-// secrets/ and the git-crypt key are never included. The scratch profile does
-// not need them, and a local snapshot would otherwise carry decrypted files.
+// By default the snapshot is `git archive` of HEAD, so the VM gets exactly
+// one commit and the flake.lock in it. With --local the snapshot is the
+// working tree as it is on disk, including uncommitted changes, up to
+// MaxLocalBytes.
+//
+// The secrets/ directory and the git-crypt key are never included. The
+// scratch profile does not need them, and in a working tree the files in
+// secrets/ are decrypted.
 package source
 
 import (
@@ -27,36 +32,47 @@ import (
 	"github.com/thebromo/nixos-config/scratch/internal/state"
 )
 
-// MaxLocalBytes bounds a working-tree snapshot (uncompressed).
+// MaxLocalBytes is the largest working-tree snapshot Capture creates,
+// measured before compression.
 const MaxLocalBytes = 64 << 20
 
-// Excluded paths, as repository-relative prefixes.
+// excluded lists the paths left out of a working-tree snapshot, relative to
+// the repository root. An entry ending in "/" excludes a directory and
+// everything in it.
 var excluded = []string{"secrets/", "secret-key", ".git/"}
 
-// ErrTooLarge means the working tree exceeds MaxLocalBytes.
+// ErrTooLarge means the working tree is larger than MaxLocalBytes.
 var ErrTooLarge = errors.New("working-tree snapshot too large")
 
-// ErrNotScratchRepo means the directory is not this repository.
+// ErrNotScratchRepo means the configured directory is not a checkout of
+// nixos-config with the scratch host profile.
 var ErrNotScratchRepo = errors.New("not a nixos-config checkout with the scratch profile")
 
-// Git implements lifecycle.Sources.
+// Git implements lifecycle.Sources with the git command.
 type Git struct {
 	Runner run.Runner
-	Git    string
-	Repo   string
-	// Warn receives notes such as uncommitted changes being left out.
+	// Git is the path of the git binary.
+	Git string
+	// Repo is the root of the nixos-config checkout.
+	Repo string
+	// Warn receives notes for the operator, such as a warning that
+	// uncommitted changes are left out. It may be nil.
 	Warn io.Writer
 }
 
 var _ lifecycle.Sources = (*Git)(nil)
 
-// Head implements lifecycle.Sources.
+// Head implements lifecycle.Sources. It returns the full commit hash of
+// HEAD.
 func (g *Git) Head(ctx context.Context) (string, error) {
 	out, err := g.git(ctx, true, "rev-parse", "--verify", "HEAD^{commit}")
 	return strings.TrimSpace(string(out)), err
 }
 
-// Capture implements lifecycle.Sources.
+// Capture implements lifecycle.Sources. It writes the snapshot to dest and
+// returns the commit it is based on and the SHA-256 digest of the archive.
+// If local is true, the snapshot is the working tree. Otherwise it is HEAD,
+// and Capture warns if there are uncommitted changes it leaves out.
 func (g *Git) Capture(ctx context.Context, dest string, local bool) (lifecycle.Snapshot, error) {
 	if _, err := os.Stat(filepath.Join(g.Repo, "modules", "hosts", "scratch", "default.nix")); err != nil {
 		return lifecycle.Snapshot{}, fmt.Errorf("%s: %w (set SCRATCH_REPO)", g.Repo, ErrNotScratchRepo)
@@ -84,6 +100,7 @@ func (g *Git) Capture(ctx context.Context, dest string, local bool) (lifecycle.S
 	return lifecycle.Snapshot{Source: src, Archive: dest}, nil
 }
 
+// warnDirty tells the operator if tracked files have uncommitted changes.
 func (g *Git) warnDirty(ctx context.Context) {
 	out, err := g.git(ctx, true, "status", "--porcelain", "--untracked-files=no")
 	if err == nil && len(bytes.TrimSpace(out)) > 0 && g.Warn != nil {
@@ -91,8 +108,10 @@ func (g *Git) warnDirty(ctx context.Context) {
 	}
 }
 
-// captureWorkingTree tars the tracked and untracked-but-not-ignored files as
-// they are on disk, deterministically (sorted, fixed times and owners).
+// captureWorkingTree archives the files as they are on disk: tracked files,
+// and untracked files that .gitignore does not ignore. The files are sorted
+// and get fixed times and owners, so the same tree always gives the same
+// archive and the same digest.
 func (g *Git) captureWorkingTree(ctx context.Context, dest string) error {
 	out, err := g.git(ctx, true, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
 	if err != nil {
@@ -132,6 +151,8 @@ func (g *Git) captureWorkingTree(ctx context.Context, dest string) error {
 	return os.Rename(tmp, dest)
 }
 
+// isExcluded reports whether name is in excluded or inside an excluded
+// directory.
 func isExcluded(name string) bool {
 	for _, e := range excluded {
 		if name == strings.TrimSuffix(e, "/") || strings.HasPrefix(name, e) {
@@ -141,10 +162,13 @@ func isExcluded(name string) bool {
 	return false
 }
 
+// epoch is the modification time of every file in a working-tree snapshot.
 var epoch = time.Unix(0, 0)
 
-// addFile adds one regular file or in-repo symlink; deleted files and
-// symlinks leaving the repository (such as nix build's ./result) are skipped.
+// addFile adds one regular file, or one symlink that points inside the
+// repository, to the archive. It returns the number of bytes of file data
+// written. It skips deleted files, other file types and symlinks that point
+// outside the repository, such as the ./result link of nix build.
 func addFile(tw *tar.Writer, repo, name string) (int64, error) {
 	path := filepath.Join(repo, name)
 	info, err := os.Lstat(path)
@@ -185,6 +209,7 @@ func addFile(tw *tar.Writer, repo, name string) (int64, error) {
 	}
 }
 
+// digestFile returns the SHA-256 digest of the file as a hex string.
 func digestFile(path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -198,6 +223,7 @@ func digestFile(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
+// git runs git in the repository and returns its standard output.
 func (g *Git) git(ctx context.Context, quiet bool, args ...string) ([]byte, error) {
 	return g.Runner.Run(ctx, run.Command{Name: g.Git, Args: append([]string{"-C", g.Repo}, args...), Quiet: quiet})
 }

@@ -1,7 +1,9 @@
-// Package onepassword keeps the SSH identities of scratch VMs as SSH Key
-// items in 1Password, through the op CLI. 1Password generates the key, so
-// the private half never touches the disk; ssh reaches it through the
-// 1Password SSH agent, and every Mac signed in to the vault can use it.
+// Package onepassword stores the SSH keys of scratch VMs as "SSH Key" items
+// in 1Password, using the op command-line tool.
+//
+// 1Password generates each key itself, so the private key is never written
+// to disk. ssh uses the key through the 1Password SSH agent, and so can any
+// other Mac that is signed in to the same vault.
 package onepassword
 
 import (
@@ -15,20 +17,23 @@ import (
 	"github.com/thebromo/nixos-config/scratch/internal/run"
 )
 
-// Tag marks the items scratch created, so Find never matches a hand-made
-// item that happens to share the title.
+// Tag is the 1Password tag set on every item that scrat creates. Find only
+// looks at tagged items, so it never matches an item someone created by hand
+// with the same title.
 const Tag = "scratch"
 
-// Op implements access.KeyStore with the op CLI.
-type Op struct {
+// CLI implements access.KeyStore with the op command-line tool.
+type CLI struct {
 	Runner run.Runner
-	Op     string
+	// Op is the path of the op binary.
+	Op string
 }
 
-var _ access.KeyStore = Op{}
+var _ access.KeyStore = CLI{}
 
-// Create implements access.KeyStore.
-func (o Op) Create(ctx context.Context, vault, title string) (access.Key, error) {
+// Create has 1Password generate a new Ed25519 SSH key as an item titled
+// title in vault. It returns the item ID and the public key.
+func (o CLI) Create(ctx context.Context, vault, title string) (access.Key, error) {
 	out, err := o.op(ctx, "item", "create", "--category", "SSH Key", "--ssh-generate-key", "ed25519",
 		"--vault", vault, "--title", title, "--tags", Tag, "--format", "json")
 	if err != nil {
@@ -56,8 +61,9 @@ func (o Op) Create(ctx context.Context, vault, title string) (access.Key, error)
 	return key, nil
 }
 
-// Find implements access.KeyStore.
-func (o Op) Find(ctx context.Context, vault, title string) ([]access.Key, error) {
+// Find returns the keys in vault that scrat created with exactly the title
+// title. It reads only their public keys.
+func (o CLI) Find(ctx context.Context, vault, title string) ([]access.Key, error) {
 	out, err := o.op(ctx, "item", "list", "--vault", vault, "--categories", "SSH Key", "--tags", Tag, "--format", "json")
 	if err != nil {
 		return nil, fmt.Errorf("listing SSH keys in 1Password vault %s: %w", vault, err)
@@ -74,7 +80,8 @@ func (o Op) Find(ctx context.Context, vault, title string) ([]access.Key, error)
 		if it.Title != title {
 			continue
 		}
-		// Only the public field, so the private key is never requested.
+		// Read only the public key field, so the private key is never
+		// requested.
 		pub, err := o.op(ctx, "read", "op://"+vault+"/"+it.ID+"/public key")
 		if err != nil {
 			return nil, fmt.Errorf("reading the public key of 1Password item %s: %w", it.ID, err)
@@ -84,8 +91,9 @@ func (o Op) Find(ctx context.Context, vault, title string) ([]access.Key, error)
 	return keys, nil
 }
 
-// Delete implements access.KeyStore. An item that is already gone is fine.
-func (o Op) Delete(ctx context.Context, vault, id string) error {
+// Delete removes the item id from vault. Deleting an item that no longer
+// exists is not an error.
+func (o CLI) Delete(ctx context.Context, vault, id string) error {
 	_, err := o.op(ctx, "item", "delete", id, "--vault", vault)
 	var exit *run.ExitError
 	if errors.As(err, &exit) && strings.Contains(exit.Stderr, "isn't an item") {
@@ -97,8 +105,8 @@ func (o Op) Delete(ctx context.Context, vault, id string) error {
 	return nil
 }
 
-// op runs the CLI with its output kept out of the log: item JSON can carry
-// the private key.
-func (o Op) op(ctx context.Context, args ...string) ([]byte, error) {
+// op runs the op tool with args. Its standard output is kept out of the
+// log, because item JSON can contain the private key.
+func (o CLI) op(ctx context.Context, args ...string) ([]byte, error) {
 	return o.Runner.Run(ctx, run.Command{Name: o.Op, Args: args, Quiet: true})
 }

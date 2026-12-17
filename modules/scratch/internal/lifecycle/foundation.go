@@ -7,7 +7,8 @@ import (
 	"github.com/thebromo/nixos-config/scratch/internal/state"
 )
 
-// freeCIDR is the first /24 no region uses, so regions never overlap.
+// freeCIDR returns the first /24 range under 10.88.0.0/16 that no region
+// uses yet, so the subnets of different regions never overlap.
 func freeCIDR(used map[string]string) string {
 	taken := map[string]bool{}
 	for _, c := range used {
@@ -20,11 +21,13 @@ func freeCIDR(used map[string]string) string {
 	}
 }
 
-// ensureFoundation prepares the shared network for the instance's region and
-// returns its subnetwork. It runs on every `up`: an unchanged foundation is a
-// no-op apply, and a deleted one is recreated.
+// ensureFoundation makes sure the shared network, called the foundation, has
+// a subnet in the instance's region, and returns the subnet's self link. It
+// runs on every `up`. When nothing has changed, the apply changes nothing,
+// and a network that was deleted is created again.
 func (s *Service) ensureFoundation(ctx context.Context, spec state.Spec) (string, error) {
-	// Waits: a concurrent `up` of another name holds it only while applying.
+	// Wait for the lock instead of failing. An `up` of another name holds
+	// it only while it applies the network.
 	unlock, err := s.Store.LockWait(ctx, state.FoundationName, s.PollInterval)
 	if err != nil {
 		return "", fmt.Errorf("scratch network: %w", err)
@@ -41,8 +44,8 @@ func (s *Service) ensureFoundation(ctx context.Context, spec state.Spec) (string
 	if f.Project != spec.Project {
 		return "", fmt.Errorf("the scratch network belongs to project %s, not %s: %w", f.Project, spec.Project, ErrSpecConflict)
 	}
-	// Another machine may have created the network or added regions; their
-	// ranges win, so this state adopts them unchanged.
+	// Another machine may have created the network or added regions. Their
+	// ranges win, so they are copied into the local state unchanged.
 	live, err := s.Cloud.LiveSubnets(ctx, f.Project, f.Network)
 	if err != nil {
 		return "", fmt.Errorf("scratch network: %w", err)
@@ -56,7 +59,9 @@ func (s *Service) ensureFoundation(ctx context.Context, spec state.Spec) (string
 		s.say("preparing the scratch network in %s", region)
 	}
 	f.UpdatedAt = s.Clock.Now()
-	// Recorded before applying, so a failed apply retries the same ranges.
+	// Save before applying, so a failed apply is retried with the same
+	// ranges.
+
 	if err := s.Store.SaveFoundation(f); err != nil {
 		return "", err
 	}

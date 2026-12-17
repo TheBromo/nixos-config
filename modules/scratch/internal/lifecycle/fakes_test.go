@@ -70,18 +70,18 @@ func (c *fakeCloud) ApplyFoundation(_ context.Context, _ string, f state.Foundat
 	return out, nil
 }
 
-func (c *fakeCloud) ApplyInstance(_ context.Context, dir string, in InstanceInput, _ bool) (Applied, error) {
+func (c *fakeCloud) ApplyInstance(_ context.Context, dir string, in InstanceInput, _ bool) (ApplyResult, error) {
 	c.applies++
 	if c.applyErr != nil {
-		return Applied{}, c.applyErr
+		return ApplyResult{}, c.applyErr
 	}
 	name := in.Instance.InstanceName
 	c.byDir[dir] = name
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return Applied{}, err
+		return ApplyResult{}, err
 	}
 	if err := os.WriteFile(filepath.Join(dir, "terraform.tfstate"), []byte("{}"), 0o600); err != nil {
-		return Applied{}, err
+		return ApplyResult{}, err
 	}
 	vm, ok := c.vms[name]
 	if !ok {
@@ -91,7 +91,7 @@ func (c *fakeCloud) ApplyInstance(_ context.Context, dir string, in InstanceInpu
 	vm.labels = in.Labels
 	vm.sshKeys = []string{in.Instance.Account.User + ":" + in.PublicKey}
 	c.vms[name] = vm
-	return Applied{InstanceID: vm.id, BootDisk: "disks/" + name}, nil
+	return ApplyResult{InstanceID: vm.id, BootDisk: "disks/" + name}, nil
 }
 
 func (c *fakeCloud) Observe(_ context.Context, inst state.Instance) (Observation, error) {
@@ -114,21 +114,21 @@ func (c *fakeCloud) DestroyInstance(_ context.Context, dir string) error {
 	return nil
 }
 
-func (c *fakeCloud) ListOwned(context.Context, string) ([]Owned, error) {
-	var out []Owned
+func (c *fakeCloud) ListOwned(context.Context, string) ([]OwnedVM, error) {
+	var out []OwnedVM
 	for name, vm := range c.vms {
-		out = append(out, Owned{Name: name, ID: vm.id, Status: "RUNNING", ScratchName: vm.labels[LabelName]})
+		out = append(out, OwnedVM{Name: name, ID: vm.id, Status: "RUNNING", ScratchName: vm.labels[LabelName]})
 	}
 	return out, nil
 }
 
-func (c *fakeCloud) Describe(_ context.Context, project, name string) (Remote, error) {
+func (c *fakeCloud) Describe(_ context.Context, project, name string) (RemoteVM, error) {
 	vm, ok := c.vms[InstancePrefix+name]
 	if !ok || vm.labels[LabelName] != name {
-		return Remote{}, ErrNoRemote
+		return RemoteVM{}, ErrVMNotFound
 	}
-	return Remote{
-		Owned:   Owned{Name: InstancePrefix + name, Zone: "europe-west6-b", ID: vm.id, Status: "RUNNING", ScratchName: name, Owner: vm.labels[LabelOwner]},
+	return RemoteVM{
+		OwnedVM: OwnedVM{Name: InstancePrefix + name, Zone: "europe-west6-b", ID: vm.id, Status: "RUNNING", ScratchName: name, Owner: vm.labels[LabelOwner]},
 		Project: project, MachineType: "e2-standard-4", Generation: vm.labels[LabelGeneration],
 		BootDisk: "disks/" + InstancePrefix + name, SSHKeys: vm.sshKeys,
 	}, nil
@@ -142,8 +142,8 @@ type fakeAccess struct {
 	configured map[string]bool
 	removeErr  error
 	reachable  bool
-	// vault is the public keys in the shared key store; deleted lists the
-	// keys Remove deleted from it.
+	// vault holds the public keys in the shared key store. deleted lists
+	// the keys that Remove deleted from it.
 	vault   []string
 	deleted []string
 }
@@ -193,7 +193,7 @@ func (a *fakeAccess) Remove(_ context.Context, inst *state.Instance) error {
 	return nil
 }
 
-// fakeClock advances only when slept.
+// fakeClock moves forward only when Sleep is called, so tests never wait.
 type fakeClock struct{ now time.Time }
 
 func (c *fakeClock) Now() time.Time { return c.now }
@@ -330,7 +330,7 @@ func (r *fakeRex) Remove(_ context.Context, label string) error {
 	return nil
 }
 
-func (r *fakeRex) Run(_ context.Context, label, command string) error {
+func (r *fakeRex) StartProbe(_ context.Context, label, command string) error {
 	if r.runErr != nil {
 		return r.runErr
 	}
@@ -344,14 +344,14 @@ func (r *fakeRex) Run(_ context.Context, label, command string) error {
 	return nil
 }
 
-func (r *fakeRex) EndRun(context.Context, string) {}
+func (r *fakeRex) EndProbe(context.Context, string) {}
 
 func (r *fakeRex) ReadProbe(_ context.Context, inst state.Instance) (string, error) {
 	return r.probes[inst.SSHAlias], nil
 }
 
-// fakeWorkspace records the logins and clone runs it received; cloneErr
-// fails clones until cleared.
+// fakeWorkspace records the logins and clone runs it received. While
+// cloneErr is set, every clone fails with it.
 type fakeWorkspace struct {
 	logins   []string
 	clones   int

@@ -15,7 +15,8 @@
         programs.nixfmt.enable = true;
         programs.yamlfmt.enable = true;
         programs.gofumpt.enable = true;
-        # OpenTofu's formatter, same rules as `terraform fmt`.
+        # Formats .tf files with OpenTofu, using the same rules as
+        # `terraform fmt`.
         programs.terraform = {
           enable = true;
           package = pkgs.opentofu;

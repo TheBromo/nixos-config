@@ -1,6 +1,7 @@
-# One scratch VM. Its local state (~/.local/state/scratch/<name>/tofu) owns
-# exactly this instance; the boot disk is auto-deleted with it. Bootstrap and
-# registration are done by the CLI over SSH, not by provisioners.
+# A single scratch VM. Its local state (~/.local/state/scratch/<name>/tofu)
+# holds only this instance, and the boot disk is deleted together with it.
+# Installing software on the VM and registering it with Rex are done later by
+# the CLI over SSH, not by OpenTofu.
 
 terraform {
   required_version = ">= 1.8"
@@ -11,6 +12,7 @@ terraform {
   }
 }
 
+# Credentials come from GOOGLE_OAUTH_ACCESS_TOKEN, as in the foundation.
 provider "google" {
   project = var.project
 }
@@ -86,16 +88,17 @@ resource "google_compute_instance" "vm" {
 
   network_interface {
     subnetwork = var.subnetwork
-    # Ephemeral external IP for outbound traffic only; the firewall admits
-    # nothing but IAP.
+    # A temporary external IP, used only for outbound traffic. The firewall
+    # lets in nothing but SSH through IAP.
     access_config {}
   }
 
   metadata = merge(
     {
       enable-oslogin = var.oslogin ? "TRUE" : "FALSE"
-      # The guest agent publishes the SSH host keys as guest attributes, so
-      # the CLI can pin them from the API instead of trusting on first use.
+      # The guest agent publishes the VM's SSH host keys as guest attributes.
+      # The CLI reads them from the Compute API and pins them, so it never has
+      # to trust an unknown key on the first connection.
       enable-guest-attributes = "TRUE"
       block-project-ssh-keys  = "TRUE"
     },
@@ -108,14 +111,15 @@ resource "google_compute_instance" "vm" {
     enable_integrity_monitoring = true
   }
 
-  # No service_account block: the VM gets no Google credentials unless that is
-  # added deliberately.
+  # There is no service_account block on purpose: the VM gets no Google
+  # Cloud credentials of its own.
 
   allow_stopping_for_update = true
   deletion_protection       = false
 
   lifecycle {
-    # The image is resolved once; never recreate the disk for a newer one.
+    # The image is chosen once, at creation. A newer image in the family must
+    # not replace the disk, which would wipe the VM.
     ignore_changes = [boot_disk[0].initialize_params[0].image]
   }
 }

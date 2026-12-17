@@ -13,12 +13,15 @@ import (
 	"github.com/thebromo/nixos-config/scratch/internal/state"
 )
 
+// noRunner fails every command, so a test notices any unexpected one.
 type noRunner struct{}
 
 func (noRunner) Run(context.Context, run.Command) ([]byte, error) {
 	return nil, errors.New("unexpected command")
 }
 
+// newLocal returns a Local that uses a temporary home directory and fails
+// any command it tries to run, together with a VM that uses a key file.
 func newLocal(t *testing.T) (*Local, state.Instance) {
 	t.Helper()
 	home := t.TempDir()
@@ -65,7 +68,7 @@ func TestConfigureAddsTheIncludeOnceAtTheTop(t *testing.T) {
 	}
 	for _, want := range []string{"Host scratch-exp\n", "IdentityAgent none", "StrictHostKeyChecking yes", "ProxyCommand /usr/bin/env PATH=/bin:/usr/bin:/bin:/usr/sbin:/sbin /bin/gcloud compute start-iap-tunnel nixscratch-exp 22 --listen-on-stdin --project=proj --zone=europe-west6-b"} {
 		if !strings.Contains(string(frag), want) {
-			t.Errorf("fragment lacks %q", want)
+			t.Errorf("alias config lacks %q", want)
 		}
 	}
 	known, err := os.ReadFile(inst.Artifacts.KnownHosts)
@@ -89,20 +92,21 @@ func TestConfigureRefusesAManagedSSHConfig(t *testing.T) {
 	}
 }
 
-func TestRemoveIsIdempotent(t *testing.T) {
+func TestRemoveTwiceSucceeds(t *testing.T) {
 	t.Parallel()
 	l, inst := newLocal(t)
 	if err := l.Configure(context.Background(), &inst, []string{"ssh-ed25519 AAAA"}); err != nil {
 		t.Fatal(err)
 	}
-	// No control master in a test, so the -O exit attempt fails harmlessly.
+	// No shared SSH connection is open in a test, so Disconnect's attempt to
+	// close one fails, and Remove ignores that.
 	for range 2 {
 		if err := l.Remove(context.Background(), &inst); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := os.Stat(l.fragmentPath("exp")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("fragment still there: %v", err)
+	if _, err := os.Stat(l.aliasConfigPath("exp")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("alias config still there: %v", err)
 	}
 }
 
@@ -158,7 +162,7 @@ func TestVaultKeyKeepsOnlyThePublicHalfOnDisk(t *testing.T) {
 	if err != nil || strings.TrimSpace(string(onDisk)) != pub {
 		t.Fatalf("public key file %q %v", onDisk, err)
 	}
-	// Repeating reuses the item.
+	// A second call reuses the same item instead of creating another.
 	if again, err := l.EnsureKey(context.Background(), &inst); err != nil || again != pub || len(keys.items) != 1 {
 		t.Fatalf("second EnsureKey: %q %v, %d items", again, err, len(keys.items))
 	}
@@ -168,7 +172,7 @@ func TestVaultKeyKeepsOnlyThePublicHalfOnDisk(t *testing.T) {
 	frag, _ := os.ReadFile(inst.Artifacts.SSHConfig)
 	for _, want := range []string{`IdentityAgent "/agent dir/agent.sock"`, "IdentityFile " + inst.Artifacts.IdentityFile + "\n", "IdentitiesOnly yes"} {
 		if !strings.Contains(string(frag), want) {
-			t.Errorf("fragment lacks %q:\n%s", want, frag)
+			t.Errorf("alias config lacks %q:\n%s", want, frag)
 		}
 	}
 	if err := l.Remove(context.Background(), &inst); err != nil {

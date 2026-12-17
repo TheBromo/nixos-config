@@ -1,13 +1,17 @@
-// Command scrat creates and removes disposable development VMs on GCP.
+// Command scrat creates and removes disposable development VMs on Google
+// Cloud (GCP). Each VM gets Nix and a Home Manager profile and is added to
+// the Rex terminal app as a remote host.
 //
-//	scrat up NAME     create NAME, or resume / reconcile it
-//	scrat down NAME   delete NAME and everything it owns
-//	scrat list        local records next to the labeled VMs in the project
-//	scrat auth NAME   log gh on NAME in to GitHub with a token from this Mac
-//	scrat attach NAME SSH and Rex access to NAME, created on another Mac
-//	scrat detach NAME remove that access again
+// Usage:
 //
-// See docs/scratch-vms.md.
+//	scrat up NAME      create NAME, or continue setting it up until it is ready
+//	scrat down NAME    delete NAME and everything that belongs to it
+//	scrat list         show local records next to the VMs found in the project
+//	scrat auth NAME    give gh and git on NAME a GitHub token from this Mac
+//	scrat attach NAME  get SSH and Rex access to NAME, created on another Mac
+//	scrat detach NAME  remove that access again
+//
+// The user guide is docs/scratch-vms.md in the repository.
 package main
 
 import (
@@ -41,9 +45,12 @@ import (
 	"github.com/thebromo/nixos-config/scratch/internal/state"
 )
 
-// Set by the Nix package to OpenTofu bundled with the Google provider.
+// tofuPath is the OpenTofu binary. The Nix package sets it at link time to
+// an OpenTofu build that already contains the Google provider.
 var tofuPath = "tofu"
 
+// command is one subcommand: its name, the argument summary and one line of
+// help for the usage text, and the function that runs it.
 type command struct {
 	name    string
 	args    string
@@ -67,6 +74,7 @@ func usage(w io.Writer) {
 	}
 }
 
+// exitUsage is the exit status for a command line that could not be parsed.
 const exitUsage = 2
 
 func main() {
@@ -101,9 +109,12 @@ func main() {
 	os.Exit(exitUsage)
 }
 
+// errUsage tells main that the usage text was already printed, so it only
+// has to exit with exitUsage.
 var errUsage = errors.New("usage")
 
-// environment is every host input, read once.
+// environment holds everything scrat reads from this machine: environment
+// variables, the home directory and tool paths. It is read once at start.
 type environment struct {
 	home     string
 	store    state.Store
@@ -111,9 +122,10 @@ type environment struct {
 	gcloud   string
 	// repo is the nixos-config checkout deployed to the guests.
 	repo string
-	// vault is the 1Password vault for new SSH keys; empty keeps key files.
+	// vault is the 1Password vault for new SSH keys. When it is empty, new
+	// keys are kept as files in the state directory instead.
 	vault string
-	// agent is the 1Password SSH agent socket.
+	// agent is the path of the 1Password SSH agent socket.
 	agent string
 }
 
@@ -157,10 +169,11 @@ func newEnvironment() (*environment, error) {
 	}, nil
 }
 
-// vaultVar names the 1Password vault for the VMs' SSH keys.
+// vaultVar is the environment variable that names the 1Password vault for
+// the VMs' SSH keys.
 const vaultVar = "SCRATCH_SSH_VAULT"
 
-// defaultAgent is where the 1Password app puts its SSH agent socket.
+// defaultAgent returns where the 1Password app puts its SSH agent socket.
 func defaultAgent(home string) string {
 	if runtime.GOOS == "darwin" {
 		return filepath.Join(home, "Library", "Group Containers", "2BUA8C4S2C.com.1password", "t", "agent.sock")
@@ -168,7 +181,9 @@ func defaultAgent(home string) string {
 	return filepath.Join(home, ".1password", "agent.sock")
 }
 
-// findRepo is SCRATCH_REPO, the enclosing checkout, or the usual location.
+// findRepo returns the nixos-config checkout to deploy. It uses $SCRATCH_REPO
+// if set, then the checkout that contains the working directory, and
+// finally ~/Development/nixos-config.
 func findRepo(home string) string {
 	if repo := os.Getenv("SCRATCH_REPO"); repo != "" {
 		return repo
@@ -183,6 +198,8 @@ func findRepo(home string) string {
 	return filepath.Join(home, "Development", "nixos-config")
 }
 
+// envOr returns the environment variable key, or fallback if it is unset or
+// empty.
 func envOr(key, fallback string) string {
 	if v := os.Getenv(key); v != "" {
 		return v
@@ -190,6 +207,8 @@ func envOr(key, fallback string) string {
 	return fallback
 }
 
+// realClock gives the lifecycle service the current time in UTC and a
+// Sleep that stops early when the context is cancelled.
 type realClock struct{}
 
 func (realClock) Now() time.Time { return time.Now().UTC() }
@@ -205,6 +224,9 @@ func (realClock) Sleep(ctx context.Context, d time.Duration) error {
 	}
 }
 
+// newGeneration returns a random 16-character hex string. It becomes the
+// generation label that marks one particular VM, so a recreated VM with the
+// same name can be told apart from the old one.
 func newGeneration() string {
 	b := make([]byte, 8)
 	if _, err := rand.Read(b); err != nil {
@@ -213,14 +235,18 @@ func newGeneration() string {
 	return hex.EncodeToString(b)
 }
 
-// operation is one logged run of a lifecycle command.
+// operation is one run of a subcommand, with its own log file and the
+// lifecycle service wired to the real tools.
 type operation struct {
-	svc     *lifecycle.Service
-	runner  run.Runner
-	logPath string
-	close   func()
+	svc      *lifecycle.Service
+	runner   run.Runner
+	logPath  string
+	closeLog func()
 }
 
+// open starts an operation named op on the VM name. It creates the log file
+// under the state directory, removes logs older than logRetention, finds the
+// tools it needs on PATH and builds the lifecycle service.
 func (env *environment) open(name, op string) (*operation, error) {
 	logDir := filepath.Join(env.store.Root, "logs")
 	if err := os.MkdirAll(logDir, 0o700); err != nil {
@@ -245,14 +271,16 @@ func (env *environment) open(name, op string) (*operation, error) {
 	acc := &access.Local{
 		Runner: runner, Store: env.store, Home: env.home, Gcloud: env.gcloud,
 		SSH: sshBin, SSHKeygen: keygen,
-		// Not os.TempDir(): macOS paths there overflow the socket path limit.
+		// Not os.TempDir(): on macOS that path is so long that SSH control
+		// socket paths under it go over the operating system's length limit.
 		ControlDir: filepath.Join("/tmp", "scratch-"+strconv.Itoa(os.Getuid())),
 		Vault:      env.vault, Agent: env.agent,
 	}
-	// Without op, recorded 1Password keys still work through the agent; only
-	// creating, attaching and deleting need it.
+	// The op CLI is optional. Keys already stored in 1Password keep working
+	// through the SSH agent without it. Only creating, attaching and deleting
+	// keys need op.
 	if opBin, err := exec.LookPath("op"); err == nil {
-		acc.Keys = onepassword.Op{Runner: runner, Op: opBin}
+		acc.Keys = onepassword.CLI{Runner: runner, Op: opBin}
 	} else if env.vault != "" {
 		return nil, fmt.Errorf("%s is set but op is not on PATH: %w", vaultVar, err)
 	}
@@ -260,7 +288,8 @@ func (env *environment) open(name, op string) (*operation, error) {
 	if err != nil {
 		return nil, err
 	}
-	// The Mac's rex lives in the app bundle, which the app puts on PATH.
+	// On the Mac, rex is inside the Rex app bundle, and the app puts it on
+	// PATH.
 	rexBin, err := exec.LookPath("rex")
 	if err != nil {
 		return nil, fmt.Errorf("rex is not on PATH (install the Rex app): %w", err)
@@ -287,11 +316,13 @@ func (env *environment) open(name, op string) (*operation, error) {
 		SSHTimeout:     4 * time.Minute,
 		PollInterval:   5 * time.Second,
 	}
-	return &operation{svc: svc, runner: runner, logPath: logPath, close: func() { logFile.Close() }}, nil //nolint:errcheck,gosec // log file
+	return &operation{svc: svc, runner: runner, logPath: logPath, closeLog: func() { logFile.Close() }}, nil //nolint:errcheck,gosec // log file
 }
 
-// githubToken is where `up` and `auth` read the token they hand to guests:
-// $SCRATCH_GITHUB_TOKEN_COMMAND, else the login keychain; nil with neither.
+// githubToken returns the source of the GitHub token that `up` and `auth`
+// give to the VMs. It runs $SCRATCH_GITHUB_TOKEN_COMMAND if that is set and
+// reads the macOS login keychain otherwise. It returns nil when neither is
+// available.
 func githubToken(runner run.Runner) lifecycle.TokenSource {
 	src := secret.GitHub{Runner: runner, Command: os.Getenv(secret.CommandVar)}
 	if src.Command == "" {
@@ -304,9 +335,11 @@ func githubToken(runner run.Runner) lifecycle.TokenSource {
 	return src.Token
 }
 
+// logRetention is how long operation logs are kept.
 const logRetention = 30 * 24 * time.Hour
 
-// pruneLogs deletes operation logs older than maxAge, best effort.
+// pruneLogs deletes operation logs older than maxAge. Errors are ignored,
+// because an old log left behind does no harm.
 func pruneLogs(dir string, maxAge time.Duration) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -320,8 +353,10 @@ func pruneLogs(dir string, maxAge time.Duration) {
 	}
 }
 
+// parse parses args with fs and returns the single NAME argument. Flags may
+// come before and after NAME. It prints usage and returns errUsage if NAME is
+// missing or given more than once.
 func parse(fs *flag.FlagSet, args []string) (string, error) {
-	// Accept flags before and after NAME.
 	var name string
 	for {
 		if err := fs.Parse(args); err != nil {
@@ -365,7 +400,7 @@ func cmdUp(ctx context.Context, env *environment, args []string) error {
 	if err != nil {
 		return err
 	}
-	defer op.close()
+	defer op.closeLog()
 	start := time.Now()
 	inst, err := op.svc.Up(ctx, name, opts)
 	if err != nil {
@@ -405,7 +440,7 @@ func cmdAttach(ctx context.Context, env *environment, args []string) error {
 	if err != nil {
 		return err
 	}
-	defer op.close()
+	defer op.closeLog()
 	start := time.Now()
 	inst, err := op.svc.Attach(ctx, name, *project)
 	if err != nil {
@@ -430,7 +465,7 @@ func cmdDetach(ctx context.Context, env *environment, args []string) error {
 	if err != nil {
 		return err
 	}
-	defer op.close()
+	defer op.closeLog()
 	res, err := op.svc.Detach(ctx, name)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "\nscrat detach %s failed: %v\n  log: %s\n", name, err, op.logPath) //nolint:errcheck // report
@@ -455,7 +490,7 @@ func cmdDown(ctx context.Context, env *environment, args []string) error {
 	if err != nil {
 		return err
 	}
-	defer op.close()
+	defer op.closeLog()
 	start := time.Now()
 	res, err := op.svc.Down(ctx, name)
 	if err != nil {
@@ -488,7 +523,7 @@ func cmdAuth(ctx context.Context, env *environment, args []string) error {
 	if err != nil {
 		return err
 	}
-	defer op.close()
+	defer op.closeLog()
 	if op.svc.GitHubToken == nil {
 		return fmt.Errorf("no keychain (security is not on PATH); set %s", secret.CommandVar)
 	}
@@ -500,6 +535,9 @@ func cmdAuth(ctx context.Context, env *environment, args []string) error {
 	return nil
 }
 
+// failure prints why the subcommand verb failed on name, where its log is
+// and what to run next. It returns a short error, because the details are
+// already printed.
 func failure(op *operation, name, verb string, err error) error {
 	fmt.Fprintf(os.Stderr, "\nscrat %s %s failed: %v\n  log: %s\n", verb, name, err, op.logPath) //nolint:errcheck // report
 	switch {
@@ -524,7 +562,7 @@ func cmdList(ctx context.Context, env *environment, args []string) error {
 	if err != nil {
 		return err
 	}
-	defer op.close()
+	defer op.closeLog()
 	rows, listErr := op.svc.List(ctx)
 	if *asJSON {
 		enc := json.NewEncoder(os.Stdout)
@@ -555,6 +593,8 @@ func cmdList(ctx context.Context, env *environment, args []string) error {
 	return nil
 }
 
+// truncate shortens s if it is longer than n bytes. It keeps the first n-1
+// bytes and adds an ellipsis.
 func truncate(s string, n int) string {
 	if len(s) > n {
 		return s[:n-1] + "…"

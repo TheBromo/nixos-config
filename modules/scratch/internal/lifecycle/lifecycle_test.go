@@ -161,7 +161,8 @@ func TestFailedDestroyKeepsStateAndAccess(t *testing.T) {
 	if !ok || inst.Phase != state.PhaseDestroying || inst.Artifacts.SSHConfig == "" || !f.access.configured["exp"] {
 		t.Fatalf("after failed destroy: ok=%v phase=%s artifacts=%+v", ok, inst.Phase, inst.Artifacts)
 	}
-	// up after a failed down reconciles the same VM instead of a new one.
+	// up after a failed down keeps working with the same VM instead of
+	// creating a new one.
 	f.cloud.destroyErr = nil
 	again, err := f.svc.Up(ctx, "exp", UpOptions{})
 	if err != nil || again.InstanceID != inst.InstanceID {
@@ -172,7 +173,7 @@ func TestFailedDestroyKeepsStateAndAccess(t *testing.T) {
 	}
 }
 
-func TestFailedLocalCleanupLeavesATombstone(t *testing.T) {
+func TestFailedLocalCleanupKeepsTheRecord(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	ctx := context.Background()
@@ -186,10 +187,10 @@ func TestFailedLocalCleanupLeavesATombstone(t *testing.T) {
 	}
 	inst, ok := f.load(t, "exp")
 	if !ok || inst.Phase != state.PhaseCleanupPending {
-		t.Fatalf("tombstone: ok=%v phase=%s", ok, inst.Phase)
+		t.Fatalf("cleanup record: ok=%v phase=%s", ok, inst.Phase)
 	}
-	if _, err := f.svc.Up(ctx, "exp", UpOptions{}); !errors.Is(err, ErrTeardownPending) {
-		t.Fatalf("up on a tombstone: %v", err)
+	if _, err := f.svc.Up(ctx, "exp", UpOptions{}); !errors.Is(err, ErrCleanupPending) {
+		t.Fatalf("up during pending cleanup: %v", err)
 	}
 	applies := f.cloud.applies
 	f.access.removeErr = nil
@@ -267,8 +268,8 @@ func TestInterruptedBootstrapResumesOnTheSameVM(t *testing.T) {
 	if first.Phase != state.PhaseReachable || !first.StepDone(string(StepNix)) || first.StepDone(StepActivate.key(*first.Source)) {
 		t.Fatalf("after interruption: phase %s steps %v", first.Phase, first.Bootstrap)
 	}
-	// Meanwhile the repository moves on; the resumed bootstrap keeps the
-	// captured source instead of mixing revisions.
+	// Meanwhile the repository moves on. The resumed bootstrap keeps the
+	// source it captured, so one VM never mixes two revisions.
 	f.sources.head = "rev2"
 	inst, err := f.svc.Up(ctx, "exp", UpOptions{})
 	if err != nil {
@@ -317,7 +318,7 @@ func TestBootstrappedVMIsOnlyRedeployedWithUpdate(t *testing.T) {
 	}
 	for _, step := range Steps {
 		want := 0
-		if step.perSource() {
+		if step.dependsOnSource() {
 			want = 1
 		}
 		if n := countPrefix(steps, step.key(*inst.Source)); n != want {
@@ -493,7 +494,7 @@ func TestUpHandsOverTheTokenOnceAndClones(t *testing.T) {
 	if reads != 1 || len(f.ws.logins) != 1 || f.ws.clones != 1 {
 		t.Fatalf("reads %d, logins %v, clones %d; want one each", reads, f.ws.logins, f.ws.clones)
 	}
-	// A new source clones what its list adds; the token is not asked again.
+	// A new source clones what its list adds. The token is not read again.
 	f.sources.head = "rev2"
 	if _, err := f.svc.Up(ctx, "exp", UpOptions{Update: true}); err != nil {
 		t.Fatal(err)

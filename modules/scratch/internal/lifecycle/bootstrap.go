@@ -9,39 +9,42 @@ import (
 	"github.com/thebromo/nixos-config/scratch/internal/state"
 )
 
-// Step is one bootstrap step on the guest.
+// Step is one step of the bootstrap, the setup that `up` runs on the guest
+// over SSH to install Nix and the Home Manager profile.
 type Step string
 
-// The bootstrap steps, in order. Steps marked per-source run again when a
-// different source is deployed (`up --update`).
+// The bootstrap steps. Steps marked "per source" depend on the deployed
+// source snapshot, so they run again when a different snapshot is deployed
+// with `up --update`. The other steps run once per VM.
 const (
-	// StepNix installs the pinned multi-user Nix.
+	// StepNix installs the pinned release of multi-user Nix.
 	StepNix Step = "nix"
 	// StepSource uploads and unpacks the source snapshot. Per source.
 	StepSource Step = "source"
-	// StepCaches installs the root-owned binary caches from the source's
-	// nixCustomConf. Per source.
+	// StepCaches installs the binary caches listed in the snapshot's
+	// nixCustomConf as a root-owned file. Per source.
 	StepCaches Step = "caches"
-	// StepLinger keeps the account's systemd user manager, and so the Rex
-	// server, running without a login session and across reboots.
+	// StepLinger keeps the account's systemd user manager, and with it the
+	// Rex server, running without a login session and after a reboot.
 	StepLinger Step = "linger"
-	// StepDocker runs dockerd from the source's nixpkgs as a root service and
-	// adds the account to the docker group. Per source.
+	// StepDocker runs dockerd from the snapshot's nixpkgs as a root service
+	// and adds the account to the docker group. Per source.
 	StepDocker Step = "docker"
-	// StepActivate builds and activates the Home Manager profile. Per source.
+	// StepActivate builds and activates the Home Manager profile. Per
+	// source.
 	StepActivate Step = "activate"
 	// StepShell makes the profile's zsh the login shell.
 	StepShell Step = "shell"
-	// StepVerify probes the environment and writes the guest readiness
-	// record. Per source.
+	// StepVerify checks the installed tools and writes a file on the guest
+	// that marks it as ready. Per source.
 	StepVerify Step = "verify"
 )
 
-// Steps is the bootstrap order.
+// Steps lists the bootstrap steps in the order they run.
 var Steps = []Step{StepNix, StepSource, StepCaches, StepLinger, StepDocker, StepActivate, StepShell, StepVerify}
 
-// perSource reports whether the step depends on the deployed source.
-func (s Step) perSource() bool {
+// dependsOnSource reports whether the step depends on the deployed source.
+func (s Step) dependsOnSource() bool {
 	switch s {
 	case StepSource, StepCaches, StepDocker, StepActivate, StepVerify:
 		return true
@@ -51,39 +54,51 @@ func (s Step) perSource() bool {
 	return true
 }
 
-// key is how a completed step is recorded in Instance.Bootstrap.
+// key is the entry that marks the step as done in Instance.Bootstrap. For a
+// per-source step it includes the snapshot ID, so the step counts as done
+// only for that snapshot.
 func (s Step) key(src state.Source) string {
-	if s.perSource() {
+	if s.dependsOnSource() {
 		return string(s) + "@" + src.ID()
 	}
 	return string(s)
 }
 
-// Snapshot is a captured source ready for upload.
+// Snapshot is a copy of the repository, packed and ready to upload to the
+// guest.
 type Snapshot struct {
-	Source  state.Source
+	// Source identifies the copied revision.
+	Source state.Source
+	// Archive is the path of the packed copy on this machine.
 	Archive string
 }
 
-// Sources captures repository snapshots.
+// Sources makes snapshots of the repository.
 type Sources interface {
-	// Capture writes the archive to dest. local includes uncommitted files.
+	// Capture packs the repository into an archive at dest. If local is
+	// true, it packs the working tree, including uncommitted files, instead
+	// of the last commit.
 	Capture(ctx context.Context, dest string, local bool) (Snapshot, error)
-	// Head is the revision a committed capture would deploy now.
+	// Head returns the revision that Capture would deploy now without
+	// local.
 	Head(ctx context.Context) (string, error)
 }
 
-// Guest runs bootstrap steps over SSH.
+// Guest runs bootstrap steps on the guest over SSH.
 type Guest interface {
+	// Run runs step on inst, using the files in snap.
 	Run(ctx context.Context, inst state.Instance, step Step, snap Snapshot) error
 }
 
+// archivePath is where the snapshot of the named instance is stored.
 func (s *Service) archivePath(name string) string {
 	return filepath.Join(s.Store.Dir(name), "source.tar.gz")
 }
 
-// snapshot returns the source to deploy: the recorded one while a bootstrap
-// is resumed, a new capture for a new VM or `--update`.
+// snapshot returns the snapshot to deploy. A bootstrap that is continued
+// keeps the snapshot it started with, as long as its archive still exists,
+// even if the repository has changed since. A new VM, or a run with
+// `--update`, gets a new snapshot.
 func (s *Service) snapshot(ctx context.Context, inst *state.Instance, opts UpOptions) (Snapshot, error) {
 	archive := s.archivePath(inst.Name)
 	if inst.Source != nil && !opts.Update {
@@ -102,8 +117,9 @@ func (s *Service) snapshot(ctx context.Context, inst *state.Instance, opts UpOpt
 	return snap, nil
 }
 
-// bootstrap runs every step not yet recorded for the current source. A
-// bootstrapped VM is only touched again with `--update`.
+// bootstrap runs every step not yet marked as done for the current snapshot,
+// saving the record after each one. A VM that is already bootstrapped is left
+// alone unless `--update` is given.
 func (s *Service) bootstrap(ctx context.Context, inst *state.Instance, opts UpOptions) error {
 	if inst.Source != nil && !opts.Update && allDone(*inst, *inst.Source) {
 		s.noteDrift(ctx, *inst)
@@ -133,8 +149,8 @@ func (s *Service) bootstrap(ctx context.Context, inst *state.Instance, opts UpOp
 	return s.advanceTo(inst, state.PhaseBootstrapped, "source "+snap.Source.ID())
 }
 
-// allDone reports whether every step is recorded for src. Steps added by a
-// newer scratch therefore still run on an existing VM.
+// allDone reports whether every step is marked as done for src. A step added
+// in a newer version of scrat is therefore still run on an existing VM.
 func allDone(inst state.Instance, src state.Source) bool {
 	for _, step := range Steps {
 		if !inst.StepDone(step.key(src)) {
@@ -144,8 +160,9 @@ func allDone(inst state.Instance, src state.Source) bool {
 	return true
 }
 
-// noteDrift tells the operator when the repository moved past the deployed
-// revision. Never acted on without `--update`.
+// noteDrift tells the operator when the repository has moved on from the
+// deployed revision. It only prints a note. Deploying the new revision needs
+// `--update`.
 func (s *Service) noteDrift(ctx context.Context, inst state.Instance) {
 	head, err := s.Sources.Head(ctx)
 	if err != nil || head == inst.Source.Revision && !inst.Source.Dirty {
@@ -154,6 +171,7 @@ func (s *Service) noteDrift(ctx context.Context, inst state.Instance) {
 	s.say("note: %s runs %s, the repository is at %s; `scrat up %s --update` deploys it", inst.Name, inst.Source.ID(), short(head), inst.Name)
 }
 
+// short shortens a revision to 12 characters for display.
 func short(rev string) string {
 	if len(rev) > 12 {
 		return rev[:12]

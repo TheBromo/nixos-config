@@ -55,10 +55,12 @@
 
       programs.home-manager.enable = true;
 
-      # `scrat auth` reads the GitHub token it hands to VMs from 1Password.
+      # How scrat reads the GitHub token it gives to VMs (in `scrat up` and
+      # `scrat auth`): from 1Password.
       programs.zsh.sessionVariables.SCRATCH_GITHUB_TOKEN_COMMAND = "op read op://Personal/scratch-github/credential";
-      # VM SSH keys live in 1Password, so both Macs can reach a VM
-      # (`scrat attach`). Personal is a vault the SSH agent serves by default.
+      # The 1Password vault for VM SSH keys. Keeping the keys there lets both
+      # Macs reach a VM (see `scrat attach`). The 1Password SSH agent offers
+      # keys from the Personal vault by default.
       programs.zsh.sessionVariables.SCRATCH_SSH_VAULT = "Personal";
 
       worktrees.directory = lib.mkDefault "/Volumes/Development/Worktrees";

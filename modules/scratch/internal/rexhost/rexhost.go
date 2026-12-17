@@ -1,6 +1,10 @@
-// Package rexhost drives the operator's Rex through its CLI: the host list
-// (`rex hosts`, which syncs through the Rex home) and commands on a remote
-// host's server (`rex -S LABEL ...`, over the SSH alias).
+// Package rexhost controls the operator's Rex terminal app through the rex
+// command-line tool. It does two things:
+//
+//   - It manages the list of remote hosts with `rex hosts`. Rex syncs this
+//     list to the operator's other devices through their Rex home.
+//   - It runs commands on a VM's Rex server with `rex -S LABEL ...`, which
+//     connects over the VM's SSH alias.
 package rexhost
 
 import (
@@ -12,16 +16,22 @@ import (
 	"github.com/thebromo/nixos-config/scratch/internal/run"
 )
 
-// CLI implements lifecycle.Rex.
+// CLI implements lifecycle.Rex with the rex command-line tool.
 type CLI struct {
 	Runner run.Runner
-	Rex    string
-	// RemoteTimeout bounds one connection to a remote server (IAP + SSH).
+	// Rex is the path of the rex binary.
+	Rex string
+	// RemoteTimeout limits how long one connection to a VM's Rex server may
+	// take, in the format rex's --timeout flag accepts, such as "60s". The
+	// connection goes through SSH and Identity-Aware Proxy (IAP), which can
+	// be slow.
 	RemoteTimeout string
 }
 
 var _ lifecycle.Rex = (*CLI)(nil)
 
+// hostList is the part of the `rex hosts list --json` output that scrat
+// reads.
 type hostList struct {
 	Hosts []struct {
 		Host struct {
@@ -32,7 +42,7 @@ type hostList struct {
 	} `json:"hosts"`
 }
 
-// Hosts implements lifecycle.Rex.
+// Hosts returns the Rex hosts that this machine knows.
 func (c *CLI) Hosts(ctx context.Context) ([]lifecycle.RexHost, error) {
 	out, err := c.Runner.Run(ctx, run.Command{Name: c.Rex, Args: []string{"hosts", "list", "--json"}, Quiet: true})
 	if err != nil {
@@ -49,40 +59,47 @@ func (c *CLI) Hosts(ctx context.Context) ([]lifecycle.RexHost, error) {
 	return hosts, nil
 }
 
-// Add implements lifecycle.Rex.
+// Add adds a Rex host named label that connects to endpoint, such as
+// "ssh://scratch-experiment".
 func (c *CLI) Add(ctx context.Context, label, endpoint string) error {
 	_, err := c.Runner.Run(ctx, run.Command{Name: c.Rex, Args: []string{"hosts", "add", label, endpoint}})
 	return err
 }
 
-// SetEndpoint implements lifecycle.Rex.
+// SetEndpoint changes the endpoint of the Rex host named label.
 func (c *CLI) SetEndpoint(ctx context.Context, label, endpoint string) error {
 	_, err := c.Runner.Run(ctx, run.Command{Name: c.Rex, Args: []string{"hosts", "edit", label, "--endpoint", endpoint}})
 	return err
 }
 
-// Remove implements lifecycle.Rex.
+// Remove deletes the Rex host named label.
 func (c *CLI) Remove(ctx context.Context, label string) error {
 	_, err := c.Runner.Run(ctx, run.Command{Name: c.Rex, Args: []string{"hosts", "remove", label}})
 	return err
 }
 
-// ProbeSession labels the throwaway session of Run.
+// ProbeSession is the name of the short-lived Rex session that Run uses to
+// test that the VM's Rex server works.
 const ProbeSession = "scratch-probe"
 
+// remote builds a rex command that runs args on the Rex server of the host
+// label. With --autostart=false, rex does not start a server on the host
+// itself, so the command reaches only the server the VM already runs.
 func (c *CLI) remote(label string, args ...string) run.Command {
 	return run.Command{Name: c.Rex, Args: append([]string{"-S", label, "--autostart=false", "--timeout", c.RemoteTimeout}, args...)}
 }
 
-// Run implements lifecycle.Rex. A session outlives its finished command
-// (with no windows), so an earlier probe's session is ended first.
-func (c *CLI) Run(ctx context.Context, label, command string) error {
-	c.EndRun(ctx, label)
+// StartProbe starts command with sh in the ProbeSession session on the Rex server
+// of the host label. A Rex session stays open after its command finishes, so
+// StartProbe first ends the session left over from an earlier call.
+func (c *CLI) StartProbe(ctx context.Context, label, command string) error {
+	c.EndProbe(ctx, label)
 	_, err := c.Runner.Run(ctx, c.remote(label, "new", ProbeSession, "--", "sh", "-c", command))
 	return err
 }
 
-// EndRun implements lifecycle.Rex. Best effort: the session may be gone.
-func (c *CLI) EndRun(ctx context.Context, label string) {
+// EndProbe ends the ProbeSession session on the host label. Errors are
+// ignored, because the session may already be gone.
+func (c *CLI) EndProbe(ctx context.Context, label string) {
 	_, _ = c.Runner.Run(ctx, c.remote(label, "kill", ProbeSession)) //nolint:errcheck // absent is fine
 }

@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
-# Makes the profile's zsh the login shell, so noninteractive SSH commands get
-# the Home Manager environment through ~/.zshenv.
+# Makes the Home Manager profile's zsh the account's login shell. Commands
+# run over SSH without a terminal then still get the profile's environment,
+# because zsh reads ~/.zshenv for every shell. Running it again changes
+# nothing.
+#
+# Usage: shell.sh
 set -euo pipefail
 zsh="$HOME/.nix-profile/bin/zsh"
 test -x "$zsh"
