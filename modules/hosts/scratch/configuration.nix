@@ -1,7 +1,7 @@
 # The development environment for disposable scratch VMs. It holds only the
-# shared terminal environment: no GUI apps, no fonts and nothing from the
-# git-crypt encrypted secrets/ folder. That way a VM can be set up from a
-# plain checkout of this repository.
+# shared terminal environment plus headless browsers for the agents: no GUI
+# apps and nothing from the git-crypt encrypted secrets/ folder. That way a VM
+# can be set up from a plain checkout of this repository.
 #
 # The account name is not fixed. In a project that enforces OS Login, Google
 # assigns its own Linux user names instead of "manuel" (see
@@ -47,7 +47,34 @@
       # The Docker command line tools, with buildx and compose. The daemon
       # itself runs as root: the VM setup runs dockerd from the same nixpkgs
       # as a system service and adds the account to the docker group.
-      home.packages = [ pkgs.docker-client ];
+      home.packages = [
+        pkgs.docker-client
+        # Chipmind's VS Code panel starts it on the host.
+        pkgs.openvscode-server
+        # Only usable headless: the VM has no display.
+        pkgs.firefox
+        # Ubuntu's server image has no fonts, and without any Chromium draws
+        # no text at all.
+        pkgs.liberation_ttf
+        pkgs.noto-fonts
+        pkgs.noto-fonts-color-emoji
+      ];
+
+      # The VM has neither a display nor an installed Chrome, so the agents'
+      # browser tool runs this Chromium headless. Chromium's sandbox is off:
+      # Ubuntu's AppArmor blocks the user namespaces it needs for programs in
+      # the Nix store.
+      custom.chromeDevtools.command = [
+        "--headless"
+        "--chromeArg=--no-sandbox"
+        "--executablePath"
+        (lib.getExe pkgs.chromium)
+      ];
+
+      fonts.fontconfig.enable = true;
+      # Ubuntu's server image has no /etc/fonts either. Without the default
+      # rules, "sans-serif" resolves to whatever font comes first.
+      home.sessionVariables.FONTCONFIG_FILE = "${pkgs.fontconfig.out}/etc/fonts/fonts.conf";
 
       # The repository list read by the VM's clone script: one "PATH URL"
       # per line, with PATH relative to $HOME.

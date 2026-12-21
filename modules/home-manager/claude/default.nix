@@ -185,12 +185,8 @@
         # mkIf would silently swap one restricted binary for another.
         package = if config.custom.nonRedistributable.enable then llmAgents.claude-code else null;
         mcpServers.chrome-devtools = {
-          command = lib.getExe' pkgs.nodejs_26 "npx";
-          args = [
-            "-y"
-            "chrome-devtools-mcp@latest"
-            "--isolated"
-          ];
+          command = lib.head config.custom.chromeDevtools.command;
+          args = lib.tail config.custom.chromeDevtools.command;
         };
         mcpServers.superlogical = {
           type = "http";
@@ -202,7 +198,8 @@
 
       # Custom themes are read from ~/.claude/themes/<slug>.json.
       home.file.".claude/themes/${apiThemeSlug}.json".source =
-        (pkgs.formats.json { }).generate "${apiThemeSlug}-theme.json" apiTheme;
+        (pkgs.formats.json { }).generate "${apiThemeSlug}-theme.json"
+          apiTheme;
 
       home.activation.installClaudeSettings = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
         ${lib.getExe installClaudeSettings}

@@ -86,12 +86,8 @@
         };
 
         mcp_servers.chrome-devtools = {
-          command = lib.getExe' pkgs.nodejs_26 "npx";
-          args = [
-            "-y"
-            "chrome-devtools-mcp@latest"
-            "--isolated"
-          ];
+          command = lib.head config.custom.chromeDevtools.command;
+          args = lib.tail config.custom.chromeDevtools.command;
           startup_timeout_sec = 60;
         };
 

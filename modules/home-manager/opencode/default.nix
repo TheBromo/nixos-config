@@ -30,12 +30,7 @@
           mcp = {
             chrome-devtools = {
               type = "local";
-              command = [
-                (lib.getExe' pkgs.nodejs_26 "npx")
-                "-y"
-                "chrome-devtools-mcp@latest"
-                "--isolated"
-              ];
+              inherit (config.custom.chromeDevtools) command;
             };
             swiss_caselaw = {
               type = "remote";

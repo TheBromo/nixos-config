@@ -98,6 +98,11 @@ its containers and starts privileged ones, which rootless Docker could not do
 the Nix store). Membership in `docker` is root-equivalent on the VM, like the
 account's passwordless sudo already is.
 
+The agents' Chrome DevTools browser tool runs the profile's Chromium headless
+and without Chromium's sandbox, for the same AppArmor reason. Playwright's own
+downloaded browsers need system libraries the VM lacks: in Chipmind,
+`make install-python-dependencies INSTALL_PLAYWRIGHT=1` installs them.
+
 Ctrl+F at a shell prompt in the Rex app opens its folder picker
 (`modules/home-manager/rex/open-folder.lua`): choose the VM, then a folder in
 `~/Development` or a worktree, and the app opens or selects the session for it.

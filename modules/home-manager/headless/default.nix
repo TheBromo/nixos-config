@@ -10,6 +10,7 @@
   flake.homeModules.headless = _: {
     imports = [
       self.homeModules.nonRedistributable
+      self.homeModules.chromeDevtools
       self.homeModules.devtools
       self.homeModules.console
       self.homeModules.kubernetes
