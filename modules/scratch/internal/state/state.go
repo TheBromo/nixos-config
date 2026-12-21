@@ -123,6 +123,10 @@ type Artifacts struct {
 	// so it never removes a host that someone else created with the same
 	// label.
 	RexHostID string `json:"rex_host_id,omitempty"`
+	// TailnetURL is the address of the VM's Rex server on the operator's
+	// tailnet, such as https://nixscratch-experiment.example.ts.net. It is
+	// set once the server has signed in to Tailscale.
+	TailnetURL string `json:"tailnet_url,omitempty"`
 }
 
 // Event is one entry in an instance's history: when it moved to which
@@ -154,7 +158,10 @@ type Instance struct {
 	// Attached marks a VM that was created on another machine. The record
 	// then holds only this machine's access (SSH alias and Rex host), and
 	// scrat never changes the VM itself.
-	Attached  bool      `json:"attached,omitempty"`
+	Attached bool `json:"attached,omitempty"`
+	// Tailscale marks a VM whose Rex server joins the operator's tailnet,
+	// so Rex can reach it without SSH.
+	Tailscale bool      `json:"tailscale,omitempty"`
 	Artifacts Artifacts `json:"artifacts"`
 	// Source is the repository snapshot that the bootstrap deployed.
 	Source *Source `json:"source,omitempty"`

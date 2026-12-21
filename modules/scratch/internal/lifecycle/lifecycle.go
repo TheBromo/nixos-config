@@ -223,6 +223,9 @@ type Service struct {
 	// SSHTimeout limits the wait for SSH to work and for the Rex check to
 	// pass.
 	SSHTimeout time.Duration
+	// TailnetTimeout limits the wait for a VM's Rex server to join the
+	// tailnet, which includes the time the operator takes to sign it in.
+	TailnetTimeout time.Duration
 	// PollInterval is the pause between two checks while waiting.
 	PollInterval time.Duration
 }

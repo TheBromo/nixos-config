@@ -314,6 +314,7 @@ func (env *environment) open(name, op string) (*operation, error) {
 		NewGeneration:  newGeneration,
 		HostKeyTimeout: 4 * time.Minute,
 		SSHTimeout:     4 * time.Minute,
+		TailnetTimeout: 15 * time.Minute,
 		PollInterval:   5 * time.Second,
 	}
 	if os.Getenv("SCRATCH_AGENT_KEYS_COMMAND") != "" {
@@ -393,6 +394,7 @@ func cmdUp(ctx context.Context, env *environment, args []string) error {
 	fs.BoolVar(&opts.Replace, "replace", false, "allow deleting and recreating an existing VM")
 	fs.BoolVar(&opts.Local, "local", false, "deploy the working tree including uncommitted changes")
 	fs.BoolVar(&opts.Update, "update", false, "redeploy the current repository revision to an existing VM")
+	fs.BoolVar(&opts.Tailscale, "tailscale", false, "let the VM's Rex server join your tailnet (asks you to sign it in once)")
 	fs.Usage = func() {
 		fmt.Fprintln(fs.Output(), "usage: scrat up NAME [flags]") //nolint:errcheck // usage output
 		fs.PrintDefaults()
@@ -417,10 +419,10 @@ func cmdUp(ctx context.Context, env *environment, args []string) error {
 	}
 	fmt.Printf("\nOn this Mac:\n  ssh %s\n  rex -S %s new\n"+ //nolint:errcheck // result
 		"Rex app: the app does not list hosts added from the command line. Add it once with\n"+
-		"  Add Remote Host… → ssh://%s\n"+
+		"  Add Remote Host… → %s\n"+
 		"Inside the VM, plain `rex new` uses its own server.\n"+
 		"Replace the VM's GitHub token and agent API keys: scrat auth %s\n",
-		inst.SSHAlias, inst.SSHAlias, inst.SSHAlias, name)
+		inst.SSHAlias, inst.SSHAlias, appEndpoint(inst), name)
 	if inst.Artifacts.KeyItem != "" {
 		fmt.Printf("From another Mac signed in to 1Password vault %s: scrat attach %s\n", inst.Artifacts.KeyVault, name) //nolint:errcheck // result
 	}
@@ -453,10 +455,20 @@ func cmdAttach(ctx context.Context, env *environment, args []string) error {
 		return errors.New("failed")
 	}
 	fmt.Printf("\n%s is attached after %s\n\n  ssh %s\n  rex -S %s new\n"+ //nolint:errcheck // result
-		"Rex app: Add Remote Host… → ssh://%s\n"+
+		"Rex app: Add Remote Host… → %s\n"+
 		"Remove this Mac's access: scrat detach %s\n",
-		name, time.Since(start).Round(time.Second), inst.SSHAlias, inst.SSHAlias, inst.SSHAlias, name)
+		name, time.Since(start).Round(time.Second), inst.SSHAlias, inst.SSHAlias, appEndpoint(inst), name)
 	return nil
+}
+
+// appEndpoint is the address to give the Rex app for inst: the tailnet
+// address if the VM has one, because it also works from devices without the
+// SSH alias, such as a phone. Otherwise it is the SSH alias.
+func appEndpoint(inst state.Instance) string {
+	if inst.Artifacts.TailnetURL != "" {
+		return inst.Artifacts.TailnetURL
+	}
+	return "ssh://" + inst.SSHAlias
 }
 
 func cmdDetach(ctx context.Context, env *environment, args []string) error {

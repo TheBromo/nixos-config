@@ -220,7 +220,7 @@ func newFixture(t *testing.T) fixture {
 	gen := 0
 	sources := &fakeSources{head: "rev1"}
 	g := &fakeGuest{}
-	rex := &fakeRex{probes: map[string]string{}}
+	rex := &fakeRex{probes: map[string]string{}, tailnets: map[string][]Tailnet{}}
 	ws := &fakeWorkspace{}
 	svc := &Service{
 		Workspace: ws,
@@ -240,6 +240,7 @@ func newFixture(t *testing.T) fixture {
 		NewGeneration:  func() string { gen++; return "gen" + itoa(gen) },
 		HostKeyTimeout: time.Minute,
 		SSHTimeout:     time.Minute,
+		TailnetTimeout: 10 * time.Minute,
 		PollInterval:   5 * time.Second,
 	}
 	return fixture{svc: svc, cloud: cloud, access: acc, sources: sources, guest: g, rex: rex, ws: ws}
@@ -293,24 +294,63 @@ type fakeRex struct {
 	nextID    int
 	removeErr error
 	runErr    error
-	// probes maps a label to the nonce its last command wrote.
+	// probes maps an SSH alias to the nonce its last command wrote.
 	probes map[string]string
+	// tailnets maps an SSH alias to the answers its Rex server gives about
+	// Tailscale, one per call. The last answer repeats. Without answers the
+	// server runs without Tailscale.
+	tailnets map[string][]Tailnet
+	// left lists the servers signed out of Tailscale.
+	left []string
+}
+
+// alias returns the SSH alias of the VM that server reaches: an ssh://
+// endpoint or a tailnet address that one of the VMs reported.
+func (r *fakeRex) alias(server string) string {
+	if a, ok := strings.CutPrefix(server, "ssh://"); ok {
+		return a
+	}
+	for a, answers := range r.tailnets {
+		for _, t := range answers {
+			if t.URL == server {
+				return a
+			}
+		}
+	}
+	return server
+}
+
+func (r *fakeRex) Tailnet(_ context.Context, server string) (Tailnet, error) {
+	a := r.alias(server)
+	answers := r.tailnets[a]
+	if len(answers) == 0 {
+		return Tailnet{State: TailnetDisabled}, nil
+	}
+	if len(answers) > 1 {
+		r.tailnets[a] = answers[1:]
+	}
+	return answers[0], nil
+}
+
+func (r *fakeRex) LeaveTailnet(_ context.Context, server string) error {
+	r.left = append(r.left, server)
+	return nil
 }
 
 func (r *fakeRex) Hosts(context.Context) ([]RexHost, error) {
 	return append([]RexHost(nil), r.hosts...), nil
 }
 
-func (r *fakeRex) Add(_ context.Context, label, endpoint string) error {
+func (r *fakeRex) Add(_ context.Context, label string, endpoints []string) error {
 	r.nextID++
-	r.hosts = append(r.hosts, RexHost{ID: "host:" + strconv.Itoa(r.nextID), Label: label, Endpoints: []string{endpoint}})
+	r.hosts = append(r.hosts, RexHost{ID: "host:" + strconv.Itoa(r.nextID), Label: label, Endpoints: endpoints})
 	return nil
 }
 
-func (r *fakeRex) SetEndpoint(_ context.Context, label, endpoint string) error {
+func (r *fakeRex) SetEndpoints(_ context.Context, label string, endpoints []string) error {
 	for i := range r.hosts {
 		if r.hosts[i].Label == label {
-			r.hosts[i].Endpoints = []string{endpoint}
+			r.hosts[i].Endpoints = endpoints
 		}
 	}
 	return nil
@@ -330,7 +370,7 @@ func (r *fakeRex) Remove(_ context.Context, label string) error {
 	return nil
 }
 
-func (r *fakeRex) StartProbe(_ context.Context, label, command string) error {
+func (r *fakeRex) StartProbe(_ context.Context, server, command string) error {
 	if r.runErr != nil {
 		return r.runErr
 	}
@@ -338,7 +378,7 @@ func (r *fakeRex) StartProbe(_ context.Context, label, command string) error {
 	fields := strings.Fields(command)
 	for i, f := range fields {
 		if f == "%s" && i+1 < len(fields) {
-			r.probes[label] = fields[i+1]
+			r.probes[r.alias(server)] = fields[i+1]
 		}
 	}
 	return nil

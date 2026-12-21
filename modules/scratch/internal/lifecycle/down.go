@@ -66,10 +66,14 @@ func (s *Service) Down(ctx context.Context, name string) (DownResult, error) {
 	return DownResult{Found: true}, nil
 }
 
-// destroy deletes the VM and its boot disk through the instance's OpenTofu
-// state, then confirms through the API that both are gone.
+// destroy signs the VM out of the tailnet, deletes the VM and its boot disk
+// through the instance's OpenTofu state, then confirms through the API that
+// both are gone.
 func (s *Service) destroy(ctx context.Context, inst *state.Instance) error {
 	if err := s.advance(inst, state.PhaseDestroying, "down"); err != nil {
+		return err
+	}
+	if err := s.leaveTailnet(ctx, inst); err != nil {
 		return err
 	}
 	if _, err := os.Stat(s.tofuDir(inst.Name) + "/terraform.tfstate"); err == nil {

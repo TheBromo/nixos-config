@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,6 +27,9 @@ type UpOptions struct {
 	// Update deploys the current source to a VM that is already
 	// bootstrapped.
 	Update bool
+	// Tailscale makes the VM's Rex server join the operator's tailnet. It
+	// can be turned on for an existing VM, but not off again.
+	Tailscale bool
 }
 
 // Up creates the named instance, or continues from the phase its record
@@ -86,8 +90,12 @@ func (s *Service) prepare(ctx context.Context, name string, opts UpOptions) (sta
 		if err := checkSpec(inst.Spec, opts.Spec); err != nil {
 			return inst, Policy{}, err
 		}
+		if opts.Tailscale && !inst.Tailscale {
+			s.enableTailscale(&inst)
+		}
 	} else {
 		inst = s.newInstance(name, opts.Spec)
+		inst.Tailscale = opts.Tailscale
 	}
 
 	policy, err := s.Cloud.CheckAccess(ctx, inst.Spec.Project)
@@ -124,6 +132,17 @@ func (s *Service) newInstance(name string, override state.Spec) state.Instance {
 		CreatedAt:    now,
 		UpdatedAt:    now,
 	}
+}
+
+// enableTailscale turns on Tailscale for an existing VM. The activate step
+// is marked as not done, so `up` activates the profile again, now with
+// Tailscale.
+func (s *Service) enableTailscale(inst *state.Instance) {
+	s.say("turning on Tailscale for %s; its Rex server restarts, which closes the terminals open on it", inst.Name)
+	inst.Tailscale = true
+	inst.Bootstrap = slices.DeleteFunc(inst.Bootstrap, func(key string) bool {
+		return strings.HasPrefix(key, string(StepActivate)+"@")
+	})
 }
 
 // checkSpec rejects settings given on the command line that differ from
@@ -236,6 +255,7 @@ func (s *Service) resetForNewVM(inst *state.Instance) {
 	inst.InstanceID = ""
 	inst.Bootstrap = nil
 	inst.Source = nil
+	inst.Artifacts.TailnetURL = ""
 	inst.Advance(s.Clock.Now(), state.PhaseProvisioning, "previous VM gone")
 }
 

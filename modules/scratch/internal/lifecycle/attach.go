@@ -10,7 +10,8 @@ import (
 )
 
 // Attach gives this machine SSH and Rex access to a VM that another machine
-// created. It uses the VM's SSH key from the shared key store (1Password).
+// created. If the VM's Rex server is on the tailnet, the Rex host uses the
+// tailnet address first. It uses the VM's SSH key from the shared key store (1Password).
 // Attach reads from GCP but never changes anything there: the machine that
 // created the VM still owns the VM, its OpenTofu state and its key. Running
 // Attach again refreshes the access, for example after the VM was recreated.
@@ -63,6 +64,7 @@ func (s *Service) Attach(ctx context.Context, name, project string) (state.Insta
 	if err := s.connect(ctx, &inst); err != nil {
 		return inst, s.fail(&inst, err)
 	}
+	s.findTailnet(ctx, &inst)
 	if err := s.register(ctx, &inst); err != nil {
 		return inst, s.fail(&inst, err)
 	}

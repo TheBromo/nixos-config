@@ -113,6 +113,9 @@ func (g *SSH) Run(ctx context.Context, inst state.Instance, step lifecycle.Step,
 		g.Access.Disconnect(ctx, inst)
 		return nil
 	case lifecycle.StepActivate:
+		if inst.Tailscale {
+			return g.script(ctx, inst, "activate.sh", "bash", nil, id, inst.InstanceName)
+		}
 		return g.script(ctx, inst, "activate.sh", "bash", nil, id)
 	case lifecycle.StepShell:
 		if inst.Account.Mode == state.AccountOSLogin {

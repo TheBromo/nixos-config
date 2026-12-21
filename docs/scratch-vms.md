@@ -5,6 +5,7 @@ repository's headless Home Manager profile.
 
 ```sh
 scrat up experiment             # create, or resume/reconcile, "experiment"
+scrat up experiment --tailscale # the same, and put its Rex server on your tailnet
 rex -S scratch-experiment new   # from the Mac: a session on the VM
 rex new                         # inside the VM (after ssh): its own Rex server
 ssh scratch-experiment          # SSH alias through IAP
@@ -111,10 +112,10 @@ to the session needs Remote Control on in the app.
 
 ### Rex registration
 
-The Rex host belongs to scratch if it has the recorded ID or its only
-endpoint is `ssh://scratch-NAME`, the alias scratch manages. Every `up`
+The Rex host belongs to scratch if it has the recorded ID or one of its
+endpoints is `ssh://scratch-NAME`, the alias scratch manages. Every `up`
 reconciles it without touching the guest: a host removed in Rex is added
-again, an edited endpoint is reset. A host with the same label (Rex ignores
+again, edited endpoints are reset. A host with the same label (Rex ignores
 case) that matches neither is never edited or removed; `up` stops and says so,
 and `down` leaves it alone.
 
@@ -127,8 +128,44 @@ the Rex home, but the app keeps its own entry; remove it under Settings →
 Remote Hosts.
 
 Host labels sync through the Rex home, so other devices list `scratch-NAME`.
-Only this machine can reach it: the SSH alias, key and IAP credentials are
-local.
+Without Tailscale, only this machine can reach it: the SSH alias, key and IAP
+credentials are local.
+
+### Tailscale
+
+With `--tailscale`, the VM's Rex server joins your tailnet as the device
+`nixscratch-NAME`. It uses the Tailscale built into Rex, so the VM does not
+run tailscaled. SSH through IAP still sets the VM up. Afterwards Rex reaches
+the VM directly over the tailnet, from any device on it: both Macs, an iPhone
+or an iPad, with no SSH key, gcloud or `scrat attach`.
+
+The first time, `up` prints a Tailscale sign-in link and waits up to 15
+minutes until you open it and the device is on the tailnet:
+
+```text
+==> open this link to add nixscratch-experiment to your tailnet:
+
+    https://login.tailscale.com/a/...
+```
+
+The device then belongs to your Tailscale account, and Rex lets in only that
+account. No auth key or other secret is involved. The tailnet needs MagicDNS
+and HTTPS certificates turned on (both are in the Tailscale admin console).
+If the tailnet requires device approval, `up` says so and waits for it.
+
+The Rex host then has two endpoints, tried in order:
+`https://nixscratch-NAME.TAILNET.ts.net` and `ssh://scratch-NAME`. The check
+at the end of `up` runs through the tailnet address alone, so a broken tailnet
+is not hidden by the SSH fallback. In the Rex app, add the host with the
+tailnet address, which `up` prints.
+
+The setting is part of the Home Manager profile that `up` builds on the VM
+(`services.rex.tailscale` in `lib.scratchHome`), so it survives reboots and
+Rex updates. `scrat up NAME --tailscale` turns it on for an existing VM. That
+activates the profile again and restarts the VM's Rex server, which closes the
+terminals open on it. It cannot be turned off again, short of `down` and `up`.
+`down` signs the device out of Tailscale before it deletes the VM, which
+removes it from the tailnet.
 
 ### Source snapshots
 
@@ -166,8 +203,9 @@ variables `SCRATCH_PROJECT`, `SCRATCH_ZONE`, `SCRATCH_MACHINE_TYPE`,
 
 ## What `down` does
 
-1. Marks the record `destroying` and runs `tofu destroy` on the instance's own
-   state: exactly the VM this record created, never anything matched by name.
+1. Marks the record `destroying`, signs a VM with Tailscale out of the tailnet,
+   then runs `tofu destroy` on the instance's own state: exactly the VM this
+   record created, never anything matched by name.
 2. Confirms through the API that the VM (by immutable ID) and its boot disk are
    gone. Only then is the record marked `cleanup-pending`.
 3. Removes the Rex host (only if it belongs to scratch), then the SSH alias,
@@ -242,7 +280,9 @@ OS Login profile). It reads the cloud but never changes it: no OpenTofu state,
 no metadata edits. The attached Mac's record is marked `attached`; `up` and
 `down` refuse it, `auth` works, and `detach` removes the local access, also
 after the VM is gone. Run `attach` again after the creating Mac recreated the
-VM (`--replace`, or it was deleted outside scratch).
+VM (`--replace`, or it was deleted outside scratch). If the VM's Rex server is
+on the tailnet, `attach` puts the tailnet address first in the Rex host, just
+like `up`. It never signs a VM in to Tailscale itself.
 
 ## Credentials
 
@@ -360,7 +400,11 @@ to the live VM status.
 | `list` shows `no local record` | A labeled VM this machine has no state for (another operator or machine, or deleted state). Check it, then delete it with `gcloud compute instances delete`. |
 | `down` failed, phase `destroying` | Cloud deletion failed (e.g. deletion protection was turned on); state and SSH access are intact. Fix the cause, run `down` again. |
 | `the VM is deleted, but local cleanup failed` | Phase `cleanup-pending`: only local files or the Rex host are left. Fix the cause (shown), run `down` again; `up` refuses until then. |
-| `scratch-NAME` missing from the Rex app | The app ignores hosts added from the command line. Add it with Add Remote Host… → `ssh://scratch-NAME`. |
+| `scratch-NAME` missing from the Rex app | The app ignores hosts added from the command line. Add it with Add Remote Host… → the tailnet address `up` printed, or `ssh://scratch-NAME` without Tailscale. |
+| `joining the tailnet: ... not ready` | Nobody opened the sign-in link within 15 minutes, or the device waits for approval. Run `scrat up NAME` again for a new link. |
+| `the VM's Rex server runs without Tailscale` | The profile on the VM predates `--tailscale`. Run `scrat up NAME --update` to activate it again. |
+| `running a command through https://…ts.net` fails | This device is not on the tailnet, or the tailnet lacks MagicDNS or HTTPS certificates. `rex -S scratch-NAME` still works through the SSH fallback. |
+| `nixscratch-NAME` left in the tailnet after `down` | `down` could not sign it out and printed a note. Remove the device in the Tailscale admin console. |
 | The Rex app cannot reach the host, CLI can | The app starts ssh without the login PATH. The alias sets PATH for its ProxyCommand itself; run `scrat up NAME` to rewrite an alias from an older scratch. Check with `env -i HOME=$HOME ssh scratch-NAME true`. |
 | Inside the VM: `rex -S scratch-NAME ...` fails with `lookup scratch-NAME ... server misbehaving` | `scratch-NAME` is a Rex host on the Mac, unknown on the VM. Inside the VM use `rex new` / `rex ls` without `-S`. |
 | `scrat auth`: `reading the GitHub token` | `op read` failed. Check that the item `scratch-github` exists in `Personal` and the 1Password CLI integration is on; `op whoami` should show the account. A new shell is needed after `make darwin` to get the variable. |
