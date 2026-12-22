@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
@@ -134,15 +133,14 @@ func (s *Service) newInstance(name string, override state.Spec) state.Instance {
 	}
 }
 
-// enableTailscale turns on Tailscale for an existing VM. The activate step
-// is marked as not done, so `up` activates the profile again, now with
-// Tailscale.
+// enableTailscale turns on Tailscale for an existing VM. It forgets the
+// deployed snapshot, so `up` deploys the current one, as with `--update`.
+// The snapshot already on the VM may predate the Tailscale setting of the
+// profile, so activating it again would not be enough.
 func (s *Service) enableTailscale(inst *state.Instance) {
-	s.say("turning on Tailscale for %s; its Rex server restarts, which closes the terminals open on it", inst.Name)
+	s.say("turning on Tailscale for %s: deploying the current revision; its Rex server restarts, which closes the terminals open on it", inst.Name)
 	inst.Tailscale = true
-	inst.Bootstrap = slices.DeleteFunc(inst.Bootstrap, func(key string) bool {
-		return strings.HasPrefix(key, string(StepActivate)+"@")
-	})
+	inst.Source = nil
 }
 
 // checkSpec rejects settings given on the command line that differ from

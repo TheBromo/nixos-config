@@ -53,15 +53,18 @@ func TestTailscaleCanBeTurnedOnForAnExistingVM(t *testing.T) {
 		t.Fatal(err)
 	}
 	ran := len(f.guest.ran)
+	f.sources.head = "rev2"
 	signIn(f)
 
 	inst, err := f.svc.Up(ctx, "exp", UpOptions{Tailscale: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Only the profile is activated again, now with Tailscale.
-	if again := f.guest.ran[ran:]; len(again) != 1 || !strings.Contains(again[0], ":activate@") {
-		t.Fatalf("steps run again: %v", again)
+	// The current revision is deployed, because the old snapshot's profile
+	// may not know the Tailscale setting.
+	again := strings.Join(f.guest.ran[ran:], " ")
+	if !strings.Contains(again, ":activate@rev2") || strings.Contains(again, ":nix") {
+		t.Fatalf("steps run again: %s", again)
 	}
 	if !slices.Equal(f.rex.hosts[0].Endpoints, []string{tailnetURL, "ssh://scratch-exp"}) || inst.Artifacts.RexHostID != f.rex.hosts[0].ID {
 		t.Fatalf("hosts %+v", f.rex.hosts)

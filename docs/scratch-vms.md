@@ -161,9 +161,10 @@ tailnet address, which `up` prints.
 
 The setting is part of the Home Manager profile that `up` builds on the VM
 (`services.rex.tailscale` in `lib.scratchHome`), so it survives reboots and
-Rex updates. `scrat up NAME --tailscale` turns it on for an existing VM. That
-activates the profile again and restarts the VM's Rex server, which closes the
-terminals open on it. It cannot be turned off again, short of `down` and `up`.
+Rex updates. `scrat up NAME --tailscale` turns it on for an existing VM. Like
+`--update`, that deploys the current revision, because the snapshot on the VM
+may predate the setting. It also restarts the VM's Rex server, which closes
+the terminals open on it. It cannot be turned off again, short of `down` and `up`.
 `down` signs the device out of Tailscale before it deletes the VM, which
 removes it from the tailnet.
 
